@@ -1,0 +1,10 @@
+{
+  "name": "chess-pqp",
+  "version": "1.0.0",
+  "description": "Jogo de xadrez completo para jogar via LAN no navegador",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "license": "MIT"
+}

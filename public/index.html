@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>♟ Xadrez LAN</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♟</text></svg>">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <canvas id="confetti"></canvas>
+
+  <!-- Tela de entrada -->
+  <div id="entry" class="entry">
+    <div class="entry-card">
+      <h1 class="entry-title">♟ Xadrez LAN</h1>
+      <p class="entry-sub">Jogue com um amigo na mesma rede.</p>
+      <input id="nameInput" class="entry-input" type="text" maxlength="20" placeholder="Seu nome (opcional)">
+      <button id="entryBtn" class="btn primary big">Entrar no jogo</button>
+    </div>
+  </div>
+
+  <div class="app">
+    <header>
+      <h1>♟ Xadrez LAN</h1>
+      <div class="header-right">
+        <button id="soundBtn" class="icon-btn" title="Som">🔊</button>
+        <div id="connection" class="pill">conectando…</div>
+      </div>
+    </header>
+
+    <div class="layout">
+      <main>
+        <!-- Jogador de cima (adversário) -->
+        <div class="player-bar">
+          <div class="player-info">
+            <span class="avatar" id="topAvatar">♟</span>
+            <div>
+              <div class="who" id="topName">—</div>
+              <span class="captured" id="topCaptured"></span>
+              <span class="advantage" id="topAdv"></span>
+            </div>
+          </div>
+          <div class="clock" id="topClock">10:00</div>
+        </div>
+
+        <div class="board-wrap">
+          <div id="board" class="board"></div>
+
+          <!-- Banner de oferta de empate -->
+          <div id="drawBanner" class="draw-banner hidden">
+            <span id="drawText">Empate oferecido</span>
+            <div class="draw-actions">
+              <button id="drawAccept" class="btn small primary">Aceitar</button>
+              <button id="drawDecline" class="btn small">Recusar</button>
+            </div>
+          </div>
+
+          <!-- Overlay de fim de jogo -->
+          <div id="overlay" class="overlay hidden">
+            <div class="overlay-card">
+              <div id="overlayIcon" class="overlay-icon">🏆</div>
+              <div id="overlayText"></div>
+              <div id="overlaySub" class="overlay-sub"></div>
+              <button id="overlayNew" class="btn primary big">Revanche</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Jogador de baixo (você) -->
+        <div class="player-bar">
+          <div class="player-info">
+            <span class="avatar" id="bottomAvatar">♙</span>
+            <div>
+              <div class="who" id="bottomName">—</div>
+              <span class="captured" id="bottomCaptured"></span>
+              <span class="advantage" id="bottomAdv"></span>
+            </div>
+          </div>
+          <div class="clock" id="bottomClock">10:00</div>
+        </div>
+      </main>
+
+      <aside>
+        <div class="card status-card">
+          <div class="label">Situação</div>
+          <div id="status" class="status">Aguardando…</div>
+        </div>
+
+        <!-- Controle de tempo -->
+        <div class="card">
+          <div class="label">Tempo</div>
+          <div class="tc-grid" id="tcGrid">
+            <button class="tc-btn" data-i="60000" data-inc="0">1+0</button>
+            <button class="tc-btn" data-i="120000" data-inc="1000">2+1</button>
+            <button class="tc-btn" data-i="180000" data-inc="2000">3+2</button>
+            <button class="tc-btn" data-i="300000" data-inc="0">5+0</button>
+            <button class="tc-btn active" data-i="600000" data-inc="0">10+0</button>
+            <button class="tc-btn" data-i="900000" data-inc="10000">15+10</button>
+            <button class="tc-btn" data-i="1800000" data-inc="0">30+0</button>
+            <button class="tc-btn" data-i="0" data-inc="0">∞</button>
+          </div>
+        </div>
+
+        <!-- Abas: Lances / Chat -->
+        <div class="card tabs-card">
+          <div class="tabs">
+            <button class="tab active" data-tab="moves">Lances</button>
+            <button class="tab" data-tab="chat">Chat <span id="chatBadge" class="badge hidden">0</span></button>
+          </div>
+          <div id="tab-moves" class="tab-panel">
+            <div id="moves" class="moves"></div>
+          </div>
+          <div id="tab-chat" class="tab-panel hidden">
+            <div id="chatLog" class="chat-log"></div>
+            <div class="chat-input-row">
+              <input id="chatInput" class="chat-input" type="text" maxlength="300" placeholder="Mensagem…">
+              <button id="chatSend" class="btn small primary">Enviar</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card actions">
+          <div class="action-row">
+            <button id="flipBtn" class="btn">⟲ Virar</button>
+            <button id="drawBtn" class="btn">½ Empate</button>
+          </div>
+          <div class="action-row">
+            <button id="resignBtn" class="btn danger">⚑ Desistir</button>
+            <button id="resetBtn" class="btn">↻ Reiniciar</button>
+          </div>
+        </div>
+
+        <div class="card share">
+          <div class="label">Link para o seu amigo</div>
+          <div id="shareLink" class="share-link">—</div>
+          <button id="copyBtn" class="btn small">Copiar link</button>
+        </div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Seletor de promoção -->
+  <div id="promo" class="promo hidden">
+    <div class="promo-card">
+      <div class="promo-title">Promover para:</div>
+      <div class="promo-choices" id="promoChoices"></div>
+    </div>
+  </div>
+
+  <script src="chess.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
