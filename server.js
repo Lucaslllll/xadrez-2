@@ -283,7 +283,11 @@ function serveStatic(req, res) {
   if (filePath.indexOf(PUBLIC_DIR) !== 0) { res.writeHead(403); res.end('Proibido'); return; }
   fs.readFile(filePath, function (err, data) {
     if (err) { res.writeHead(404); res.end('Não encontrado'); return; }
-    res.writeHead(200, { 'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream' });
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
+      // sempre revalidar: navegador nunca fica preso a um app.js antigo
+      'Cache-Control': 'no-cache',
+    });
     res.end(data);
   });
 }
