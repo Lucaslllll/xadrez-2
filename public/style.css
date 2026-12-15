@@ -18,6 +18,8 @@
   --accent-d: #5d8a34;
   --blue: #6fa8dc;
   --gold: #f0c040;
+  --power: #a06bff;
+  --power-soft: rgba(160, 107, 255, 0.55);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -347,9 +349,94 @@ aside { display: flex; flex-direction: column; gap: 14px; }
 @keyframes dropIn { from { opacity: 0; transform: translate(-50%, -14px); } to { opacity: 1; transform: translate(-50%, 0); } }
 @keyframes bounce { 0% { transform: scale(0.3); } 50% { transform: scale(1.2); } 100% { transform: scale(1); } }
 
+/* ---------- Xadrez 2 ---------- */
+/* seletor de modo */
+.mode-grid { display: flex; gap: 7px; }
+.mode-btn {
+  flex: 1; background: var(--panel2); border: none; color: var(--text);
+  padding: 9px 4px; border-radius: 8px; font-size: 0.85rem; font-weight: 600; cursor: pointer;
+  transition: background .15s, transform .06s;
+}
+.mode-btn:hover { background: var(--panel3); }
+.mode-btn:active { transform: scale(0.96); }
+.mode-btn.active { background: var(--accent); color: #11210a; }
+#modeX2.active { background: var(--power); color: #fff; }
+
+/* energia (pips) — só aparece no Xadrez 2 */
+.energy { display: none; align-items: center; gap: 3px; margin-top: 4px; }
+body[data-mode="x2"] .energy { display: flex; }
+.pip {
+  width: 9px; height: 9px; border-radius: 50%;
+  background: var(--bg2); border: 1px solid var(--panel3);
+}
+.pip.filled { background: var(--power); border-color: var(--power); box-shadow: 0 0 5px var(--power-soft); }
+.energy-num { font-size: 0.74rem; font-weight: 700; color: var(--muted); margin-left: 5px; }
+.energy.bump { animation: energyBump 0.45s ease; }
+.energy.bump .energy-num { color: var(--power); }
+
+/* painel de poderes (strip entre o tabuleiro e a barra de baixo) */
+.power-panel {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  background: var(--panel); border-radius: 10px;
+  padding: 8px 10px; margin: 4px 0;
+  animation: fadeIn 0.15s ease;
+}
+body[data-mode="classic"] #powerPanel { display: none !important; }
+.power-btn {
+  background: var(--panel2); border: 1px solid #574b7a; color: var(--text);
+  padding: 8px 12px; border-radius: 8px; font-size: 0.82rem; font-weight: 600; cursor: pointer;
+  transition: background .15s, transform .06s, box-shadow .15s;
+}
+.power-btn:hover:not(:disabled) { background: #453a63; }
+.power-btn:active:not(:disabled) { transform: scale(0.96); }
+.power-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.power-btn.aiming {
+  background: var(--power); border-color: var(--power); color: #fff;
+  box-shadow: 0 0 12px var(--power-soft);
+}
+
+/* casa-alvo de poder: realce roxo, distinto dos dots de lance normal */
+.square.power-target {
+  background-image: radial-gradient(circle, var(--power-soft) 20%, rgba(160, 107, 255, 0) 62%);
+  box-shadow: inset 0 0 0 3px rgba(160, 107, 255, 0.85);
+  animation: powerPulse 1s ease-in-out infinite;
+}
+
+/* muralha */
+.wall {
+  position: absolute; inset: 5%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: clamp(16px, 5vmin, 42px);
+  border-radius: 8px; z-index: 2; pointer-events: none;
+}
+.wall-w { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.8); background: rgba(255, 255, 255, 0.1); }
+.wall-b { box-shadow: inset 0 0 0 2px rgba(30, 31, 36, 0.85); background: rgba(0, 0, 0, 0.18); }
+
+/* peão mártir armado */
+.martyr-badge {
+  position: absolute; top: 2px; right: 2px;
+  font-size: 0.78rem; z-index: 4; pointer-events: none;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.65));
+  animation: fadeIn 0.2s ease;
+}
+
+.status.power { color: var(--power); }
+.status.err { color: #ff8a7a; }
+
+@keyframes energyBump { 0% { transform: scale(1); } 40% { transform: scale(1.22); } 100% { transform: scale(1); } }
+@keyframes powerPulse {
+  0%, 100% { box-shadow: inset 0 0 0 3px rgba(160, 107, 255, 0.85); }
+  50% { box-shadow: inset 0 0 0 3px rgba(160, 107, 255, 0.4); }
+}
+
 /* ---------- Responsivo ---------- */
 @media (max-width: 860px) {
   .layout { grid-template-columns: 1fr; }
   aside { order: 2; }
   .clock { font-size: 1.4rem; min-width: 88px; }
+  /* Xadrez 2 no mobile: pips e botões menores, mas legíveis */
+  .pip { width: 8px; height: 8px; }
+  .energy-num { font-size: 0.7rem; }
+  .power-btn { padding: 7px 9px; font-size: 0.76rem; }
+  .martyr-badge { font-size: 0.65rem; }
 }

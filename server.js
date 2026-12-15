@@ -13,6 +13,7 @@ var path = require('path');
 var os = require('os');
 var crypto = require('crypto');
 var Engine = require('./public/chess.js');
+var Engine2 = require('./public/chess2.js'); // motor do modo "Xadrez 2" (energia + poderes)
 
 var PORT = process.env.PORT || 3000;
 var PUBLIC_DIR = path.join(__dirname, 'public');
@@ -33,6 +34,7 @@ function freshClock(tc) {
 }
 
 var game = {
+  mode: 'classic', // 'classic' | 'x2' (Xadrez 2)
   state: Engine.initialState(),
   players: { w: null, b: null },
   names: { w: null, b: null },
@@ -76,6 +78,30 @@ function colorOf(id) {
   return 'spectator';
 }
 function bothPresent() { return !!game.players.w && !!game.players.b; }
+// Motor correspondente ao modo atual da partida.
+function engineFor() { return game.mode === 'x2' ? Engine2 : Engine; }
+// Nome algébrico de uma casa [r,c] (r=0 é a fileira 1); '' se inválida.
+function sqName(rc) {
+  if (!rc || rc.length < 2) return '';
+  var r = rc[0], c = rc[1];
+  if (r < 0 || r > 7 || c < 0 || c > 7) return '';
+  return 'abcdefgh'[c] + (r + 1);
+}
+// Casa mais informativa para a mensagem de revelação de um poder.
+function powerSquare(power, args, color) {
+  args = args || {};
+  try {
+    if (power === 'muralha') return sqName(args.at);
+    if (power === 'martirio') return sqName(args.from);
+    if (power === 'investida') {
+      var dir = color === 'w' ? 1 : -1; // destino do avanço de 2 casas
+      return sqName([args.from[0] + 2 * dir, args.from[1]]);
+    }
+    if (power === 'saltoDuplo' || power === 'mudancaCor' || power === 'dominio') return sqName(args.to);
+    if (power === 'fugaReal') return sqName(args.target);
+  } catch (e) {}
+  return '';
+}
 function gameOngoing() {
   if (game.over) return false;
   var s = game.state.status;
@@ -176,6 +202,10 @@ function snapshot() {
     check: s.status === 'check' || s.status === 'checkmate',
     history: s.history,
     lastMove: s.lastMove,
+    mode: game.mode,          // 'classic' | 'x2'
+    castling: s.castling,     // SEMPRE (nos dois modos): o cliente precisa para roque
+    enPassant: s.enPassant,   // SEMPRE (nos dois modos): o cliente precisa para en passant
+    x2: game.mode === 'x2' ? Engine2.uiInfo(s) : null, // energia/muralhas/mártires etc.
     players: playerCounts(),
     resetCount: game.resetCount,
     clock: {
@@ -355,8 +385,13 @@ function handleMove(req, res) {
     if (color !== game.state.turn) return sendJSON(res, 403, { error: 'não é a sua vez', snapshot: snapshot() });
 
     var now = Date.now();
-    var ns = Engine.makeMove(game.state, data.from, data.to, data.promotion);
-    if (!ns) return sendJSON(res, 400, { error: 'lance ilegal', snapshot: snapshot() });
+    // Clássico: makeMove retorna null em lance ilegal.
+    // Xadrez 2: makeMove retorna {error:'ilegal'|'mate-lock'|...} em falha.
+    var ns = engineFor().makeMove(game.state, data.from, data.to, data.promotion);
+    if (!ns || ns.error) {
+      var msg = (ns && ns.error) ? ns.error : 'lance ilegal';
+      return sendJSON(res, 400, { error: msg, snapshot: snapshot() });
+    }
 
     // atualiza relógio (desconta tempo do jogador que moveu e aplica incremento)
     var ck = game.clock;
@@ -370,6 +405,60 @@ function handleMove(req, res) {
     game.drawOffer = null; // um lance recusa qualquer oferta de empate pendente
 
     // mensagens do sistema no fim de jogo por mate/afogamento
+    if (ns.status === 'checkmate') sysChat('Xeque-mate! ' + (ns.winner === 'w' ? 'Brancas' : 'Pretas') + ' vencem.');
+    else if (ns.status === 'stalemate') sysChat('Afogamento — empate.');
+    else if (ns.status === 'draw') sysChat('Empate.');
+
+    broadcastState();
+    sendJSON(res, 200, { ok: true, snapshot: snapshot() });
+  });
+}
+
+// ---------- poder (só no Xadrez 2) ----------
+function handlePower(req, res) {
+  readBody(req, function (data) {
+    if (!data) return sendJSON(res, 400, { error: 'json inválido' });
+    if (game.mode !== 'x2') return sendJSON(res, 409, { error: 'poderes só existem no Xadrez 2', snapshot: snapshot() });
+    var color = colorOf(data.clientId);
+    if (!gameOngoing()) return sendJSON(res, 409, { error: 'a partida terminou', snapshot: snapshot() });
+    if (color !== game.state.turn) return sendJSON(res, 403, { error: 'não é a sua vez', snapshot: snapshot() });
+
+    var now = Date.now();
+    var prevTurn = game.state.turn;
+    var ns;
+    try {
+      ns = Engine2.usePower(game.state, data.power, data.args || {});
+    } catch (e) {
+      ns = { error: 'poder inválido' };
+    }
+    if (!ns || ns.error) {
+      return sendJSON(res, 400, { error: (ns && ns.error) || 'poder inválido', snapshot: snapshot() });
+    }
+    game.state = ns;
+
+    // Relógio: só mexe se o turno VIROU (poderes que substituem o lance).
+    // Ações extra (martírio/muralha) deixam mustMove=true e o relógio
+    // continua correndo para o MESMO jogador — e a oferta de empate
+    // pendente NÃO é limpa (só um lance completo limpa).
+    if (ns.turn !== prevTurn) {
+      var ck = game.clock;
+      if (ck.started && !ck.unlimited && ck.lastTick != null) {
+        ck[color] = Math.max(0, ck[color] - (now - ck.lastTick));
+        ck[color] += ck.increment;
+      }
+      ck.activeColor = ns.turn;
+      ck.lastTick = now;
+      game.drawOffer = null; // lance completo recusa qualquer oferta de empate
+    }
+
+    // Revelação do poder no chat (com a casa quando fizer sentido).
+    var info = Engine2.POWERS && Engine2.POWERS[data.power];
+    var label = info ? info.label : ('' + data.power);
+    var at = powerSquare(data.power, data.args, color);
+    sysChat('⚡ ' + (color === 'w' ? 'Brancas' : 'Pretas') + ' usaram ' + label + (at ? ' (' + at + ')' : ''));
+
+    // mensagens do sistema no fim de jogo (mate por poder é vetado pela trava,
+    // mas afogamento/empate podem acontecer)
     if (ns.status === 'checkmate') sysChat('Xeque-mate! ' + (ns.winner === 'w' ? 'Brancas' : 'Pretas') + ' vencem.');
     else if (ns.status === 'stalemate') sysChat('Afogamento — empate.');
     else if (ns.status === 'draw') sysChat('Empate.');
@@ -469,7 +558,8 @@ function handleSetTime(req, res) {
 }
 
 function resetGame(tc) {
-  game.state = Engine.initialState();
+  // cria o estado pelo motor do modo atual (o modo é preservado em reset/revanche/settime)
+  game.state = engineFor().initialState();
   game.resetCount++;
   game.over = null;
   game.drawOffer = null;
@@ -477,6 +567,21 @@ function resetGame(tc) {
   ensureColors();
   maybeStartClock(Date.now());
   sendColors(); // reafirma as cores após qualquer reinício
+}
+
+// ---------- modo de jogo (clássico / Xadrez 2) ----------
+function handleSetMode(req, res) {
+  readBody(req, function (data) {
+    if (!data) return sendJSON(res, 400, { error: 'json inválido' });
+    var mode = data.mode;
+    if (mode !== 'classic' && mode !== 'x2') return sendJSON(res, 400, { error: 'modo inválido' });
+    game.mode = mode;
+    resetGame(game.tc); // reinicia a partida mantendo o controle de tempo configurado
+    sysChat(mode === 'x2' ? 'Modo: ⚡ Xadrez 2' : 'Modo: Clássico');
+    broadcastState();
+    broadcast({ type: 'players', players: playerCounts() });
+    sendJSON(res, 200, { ok: true, snapshot: snapshot() });
+  });
 }
 
 function handleReset(req, res) {
@@ -495,6 +600,8 @@ var server = http.createServer(function (req, res) {
   if (req.method === 'GET' && p === '/events') return handleEvents(req, res);
   if (req.method === 'POST' && p === '/join') return handleJoin(req, res);
   if (req.method === 'POST' && p === '/move') return handleMove(req, res);
+  if (req.method === 'POST' && p === '/power') return handlePower(req, res);
+  if (req.method === 'POST' && p === '/setmode') return handleSetMode(req, res);
   if (req.method === 'POST' && p === '/action') return handleAction(req, res);
   if (req.method === 'POST' && p === '/chat') return handleChat(req, res);
   if (req.method === 'POST' && p === '/settime') return handleSetTime(req, res);

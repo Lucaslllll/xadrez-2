@@ -58,6 +58,35 @@ Quem entrar depois dos dois primeiros assiste (e pode usar o chat).
 - Virar o tabuleiro, peças capturadas e vantagem material, histórico de lances
 - Botão para copiar o link de convite
 
+## ⚡ Xadrez 2 (modo com Energia e poderes)
+
+Troque de modo no card **Modo** da barra lateral (reseta a partida). Xadrez clássico +
+uma camada de **Energia** que habilita poderes — regras na íntegra em `xadrez-2-regras.md`.
+
+**Energia** (pública, teto 5): +1 no início do seu turno; +1 por captura; +1 ao dar xeque;
++1 por peça sua em casa central (d4/e4/d5/e5) no início do turno, máx. +2 por turno.
+
+**Poderes** (1 por turno; cada poder 1× por peça; revelados ao usar — selecione a peça e
+use o painel ⚡ abaixo do tabuleiro):
+
+| Peça | Poder | Custo | Efeito |
+|---|---|---|---|
+| Peão | Investida | 1 | Anda 2 casas à frente a qualquer momento (sem capturar) |
+| Peão | Martírio | 2 | Armado: quem capturar este peão morre junto (menos Dama/Rei) |
+| Cavalo | Salto Duplo | 2 | Dois movimentos em L no mesmo turno (pode capturar nos dois) |
+| Bispo | Mudança de Cor | 3 | Anda 1 casa ortogonal, mudando a cor de atuação |
+| Torre | Muralha | 2 | Barreira 🧱 em casa adjacente até o seu próximo turno |
+| Dama | Domínio | 4 | Neste turno a Dama se move como Cavalo |
+| Rei | Fuga Real | 3 | Troca de lugar com qualquer peça aliada (até em xeque) |
+
+- Martírio e Muralha são **ações extras**: depois de usar, você ainda faz seu lance normal.
+- **Trava de equilíbrio**: um turno com poder ativado não pode terminar em xeque-mate.
+- Muralha bloqueia movimento (até roque e avanço duplo), mas **não** bloqueia linha de xeque;
+  cavalos pulam por cima (sem pousar nela).
+- A Investida gera alvo de *en passant* como um avanço duplo normal.
+
+Testes do motor: `node tests/chess2.test.js` (51 casos) e `node tests/chess1-sanity.test.js`.
+
 ## Mudar a porta
 
 ```bash

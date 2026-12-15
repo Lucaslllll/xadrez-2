@@ -39,6 +39,16 @@
   var es = null;
   var tc = { initial: 600000, increment: 0 };
 
+  // ---------- Xadrez 2 ----------
+  var mode = 'classic';            // 'classic' | 'x2' — sempre vem do snapshot
+  var x2 = null;                   // snapshot.x2 (uiInfo do motor) ou null no clássico
+  var powerAim = null;             // mira de poder: {power, from, stage, mid, targets:[[r,c],...]}
+  var energyShown = { w: -1, b: -1 }; // último valor exibido (p/ animar quando sobe)
+  var statusFlashTimer = null;     // timer da mensagem de erro breve no status
+
+  // Motor do Xadrez 2 pode ainda não ter carregado (arquivo servido à parte)
+  function E2() { return typeof window.ChessEngine2 !== 'undefined' ? window.ChessEngine2 : null; }
+
   // relógio local
   var clockBase = { w: 600000, b: 600000, activeColor: 'w', running: false, unlimited: false, at: 0 };
   var lastLowBeep = -1;
@@ -62,6 +72,9 @@
   var chatLog = $('chatLog'), chatInput = $('chatInput');
   var drawBanner = $('drawBanner'), drawText = $('drawText');
   var chatBadge = $('chatBadge');
+  var powerPanelEl = $('powerPanel');
+  var topEnergy = $('topEnergy'), bottomEnergy = $('bottomEnergy');
+  var modeClassicBtn = $('modeClassic'), modeX2Btn = $('modeX2');
 
   var squaresEl = []; // squaresEl[r][c]
   var pieceEls = [];  // pieceEls[r][c] elemento da peça atual
@@ -164,6 +177,7 @@
     }
     renderBoard(false);
     renderSidebar();
+    renderPowerPanel();
     maybeRejoin();
   }
 
@@ -182,6 +196,20 @@
     state.reason = snap.reason;
     state.check = snap.check;
     if (snap.players) latestPlayers = snap.players;
+
+    // Correção: usa roque/en passant REAIS do servidor (antes o cliente ficava
+    // com os valores do initialState e o en passant nunca aparecia como lance).
+    if (snap.castling) state.castling = snap.castling;
+    if ('enPassant' in snap) state.enPassant = snap.enPassant || null;
+
+    // Modo de jogo + dados do Xadrez 2
+    mode = snap.mode === 'x2' ? 'x2' : 'classic';
+    document.body.dataset.mode = mode;
+    x2 = (mode === 'x2' && snap.x2) ? snap.x2 : null;
+    if (modeClassicBtn && modeX2Btn) {
+      modeClassicBtn.classList.toggle('active', mode === 'classic');
+      modeX2Btn.classList.toggle('active', mode === 'x2');
+    }
 
     // relógio — tolera snapshot de servidor antigo (sem campo clock),
     // senão um TypeError aqui mataria premove, lista de lances e tudo mais
@@ -203,18 +231,26 @@
     if (isReset) {
       lastResetCount = snap.resetCount;
       selected = null; targets = []; premove = null;
+      powerAim = null;
+      energyShown = { w: -1, b: -1 }; // partida nova: não anima a energia inicial
       prevHistoryLen = state.history.length;
       overlayEl.classList.add('hidden');
       resultShownFor = -1;
+      // fecha um diálogo de promoção de uma posição que não existe mais
+      pendingPromo = null;
+      promoEl.classList.add('hidden');
     }
 
     // Som + animação quando um novo lance ocorre
     var grew = state.history.length > prevHistoryLen;
+    // a mira de poder só sobrevive se nada mudou e ainda é a minha vez
+    if (powerAim && (isReset || grew || !myTurnNow())) powerAim = null;
     renderBoard(grew && !isReset);
     if (grew && !isReset) playMoveSound(state.history[state.history.length - 1]);
     prevHistoryLen = state.history.length;
 
     renderSidebar();
+    renderPowerPanel();
     renderDrawBanner(snap);
     renderEndOverlay();
     maybeRejoin(); // servidor pode ter reiniciado e nossa vaga estar livre
@@ -294,16 +330,27 @@
     var checkKing = null;
     if (state.status === 'check' || state.status === 'checkmate') checkKing = ChessEngine.findKing(state.board, state.turn);
 
+    // mapas auxiliares do Xadrez 2: muralhas, peões mártires e casas da mira de poder
+    var wallMap = {}, martyrMap = {};
+    if (mode === 'x2' && x2) {
+      (x2.walls || []).forEach(function (w) { wallMap[w.r + ',' + w.c] = w.owner; });
+      (x2.martyrs || []).forEach(function (m) { martyrMap[m[0] + ',' + m[1]] = true; });
+    }
+    var aimMap = {};
+    if (powerAim) powerAim.targets.forEach(function (t) { aimMap[t[0] + ',' + t[1]] = true; });
+
     for (var r = 0; r < 8; r++) {
       for (var c = 0; c < 8; c++) {
         var sq = squaresEl[r][c];
         var light = (r + c) % 2 === 1;
+        var xkey = r + ',' + c;
         // classes de destaque
-        sq.classList.remove('sel-light', 'sel-dark', 'lastmove', 'premove', 'check-sq', 'hover-target');
+        sq.classList.remove('sel-light', 'sel-dark', 'lastmove', 'premove', 'check-sq', 'hover-target', 'power-target');
         if (selected && selected[0] === r && selected[1] === c) sq.classList.add(light ? 'sel-light' : 'sel-dark');
         if (state.lastMove && ((state.lastMove.from[0] === r && state.lastMove.from[1] === c) || (state.lastMove.to[0] === r && state.lastMove.to[1] === c))) sq.classList.add('lastmove');
         if (premove && ((premove.from[0] === r && premove.from[1] === c) || (premove.to[0] === r && premove.to[1] === c))) sq.classList.add('premove');
         if (checkKing && checkKing[0] === r && checkKing[1] === c) sq.classList.add('check-sq');
+        if (aimMap[xkey]) sq.classList.add('power-target');
 
         // peça
         var p = state.board[r][c];
@@ -328,6 +375,28 @@
           var d = document.createElement('span');
           d.className = 'dot' + (p ? ' capture' : '');
           sq.appendChild(d);
+        }
+
+        // muralha (Xadrez 2): 🧱 com a cor do dono
+        var wOwner = wallMap[xkey];
+        var wallEl = sq.querySelector('.wall');
+        if (wallEl && (!wOwner || !wallEl.classList.contains('wall-' + wOwner))) { wallEl.remove(); wallEl = null; }
+        if (wOwner && !wallEl) {
+          var wspan = document.createElement('span');
+          wspan.className = 'wall wall-' + wOwner;
+          wspan.textContent = '🧱';
+          sq.appendChild(wspan);
+        }
+
+        // peão mártir armado (Xadrez 2): 💀 no canto da casa
+        var mbEl = sq.querySelector('.martyr-badge');
+        if (martyrMap[xkey] && !mbEl) {
+          var mspan = document.createElement('span');
+          mspan.className = 'martyr-badge';
+          mspan.textContent = '💀';
+          sq.appendChild(mspan);
+        } else if (!martyrMap[xkey] && mbEl) {
+          mbEl.remove();
         }
       }
     }
@@ -413,17 +482,27 @@
   function computeTargets(r, c) {
     var p = state.board[r][c];
     if (!p || p.color !== myColor) return [];
-    if (myTurnNow()) return ChessEngine.legalMovesFrom(state, r, c).map(function (m) { return { to: m.to, promotion: m.promotion }; });
-    // pre-move: lances pseudo-legais (não é a minha vez)
+    if (myTurnNow()) {
+      var ms = null;
+      // No Xadrez 2 os lances legais respeitam muralhas — usa o motor x2 se disponível
+      if (mode === 'x2' && E2()) {
+        try { ms = E2().legalMovesFrom(x2FullState(), r, c); } catch (e) { ms = null; }
+      }
+      if (!ms) ms = ChessEngine.legalMovesFrom(state, r, c);
+      return ms.map(function (m) { return { to: m.to, promotion: m.promotion }; });
+    }
+    // pre-move: lances pseudo-legais (não é a minha vez) — sem poderes, nos dois modos
     return ChessEngine.pseudoMovesFrom(state, r, c).map(function (m) { return { to: m.to, promotion: m.promotion }; });
   }
 
   function select(r, c) {
+    powerAim = null; // trocar de peça cancela qualquer mira de poder
     selected = [r, c];
     targets = computeTargets(r, c);
     renderBoard(false);
+    renderPowerPanel();
   }
-  function clearSelection() { selected = null; targets = []; renderBoard(false); }
+  function clearSelection() { selected = null; targets = []; powerAim = null; renderBoard(false); renderPowerPanel(); }
   function clearPremove() { if (premove) { premove = null; renderBoard(false); } }
 
   function onPointerDown(e) {
@@ -432,6 +511,14 @@
     var r = rc[0], c = rc[1];
     var p = state.board[r][c];
     audio(); // destrava som no primeiro gesto
+
+    // Mira de poder (Xadrez 2): clique numa casa-alvo dispara; fora/botão direito cancela
+    if (powerAim) {
+      if (e.button === 2) { cancelAim(); return; }
+      if (isAimTarget(r, c)) { handlePowerTargetClick(r, c); return; }
+      cancelAim();
+      return;
+    }
 
     // Se há seleção e clicou num alvo -> executa (lance ou pre-move)
     if (selected && isTarget(r, c)) { doMove(selected, [r, c]); return; }
@@ -506,6 +593,13 @@
     renderBoard(false);
     post('/move', { clientId: clientId, from: from, to: to, promotion: promotion }).then(function (res) {
       if (res && res.snapshot) applySnapshot(res.snapshot);
+      // o Xadrez 2 rejeita lances por design (ex.: mate-lock) — mostre o motivo
+      if (res && res.error) {
+        var msg = res.error === 'mate-lock'
+          ? '⚡ Com poder usado no turno, o lance não pode dar mate'
+          : 'Lance recusado: ' + res.error;
+        flashStatus(msg);
+      }
     });
   }
 
@@ -519,6 +613,7 @@
       el.appendChild(pieceImg(color + type, 'promo-piece'));
       el.addEventListener('click', function () {
         promoEl.classList.add('hidden');
+        if (!pendingPromo) return; // diálogo órfão (reset/troca de modo no meio)
         sendMove(pendingPromo.from, pendingPromo.to, type);
         pendingPromo = null;
       });
@@ -576,11 +671,18 @@
   function renderSidebar() { renderStatus(); renderMoves(); renderPlayerBars(); }
 
   function renderStatus() {
+    if (statusFlashTimer) return; // mensagem breve de erro em exibição
     statusEl.className = 'status';
     var turnName = state.turn === 'w' ? 'Brancas' : 'Pretas';
     if (state.over) {
       if (state.result === 'draw') { statusEl.textContent = 'Empate.'; }
       else { statusEl.textContent = (state.result === 'w' ? 'Brancas' : 'Pretas') + ' vencem.'; statusEl.classList.add('win'); }
+      return;
+    }
+    // Xadrez 2: usei uma ação extra (martírio/muralha) e ainda devo o lance do turno
+    if (mode === 'x2' && x2 && x2.mustMove && state.turn === myColor) {
+      statusEl.textContent = '⚡ poder usado — agora faça seu lance';
+      statusEl.classList.add('power');
       return;
     }
     if (state.status === 'check') { statusEl.textContent = 'Xeque! Vez das ' + turnName + '.'; statusEl.classList.add('check'); return; }
@@ -652,6 +754,33 @@
     }
     bottomAdv.textContent = advFor(bottomColor);
     topAdv.textContent = advFor(topColor);
+
+    renderEnergy();
+  }
+
+  // ================= XADREZ 2 — ENERGIA =================
+  // Cada barra mostra a energia da cor que ela representa (o tabuleiro pode virar).
+  function renderEnergy() {
+    var bottomColor = orientation, topColor = orientation === 'w' ? 'b' : 'w';
+    renderEnergyBar(bottomEnergy, bottomColor);
+    renderEnergyBar(topEnergy, topColor);
+  }
+
+  function renderEnergyBar(el, color) {
+    if (!el) return;
+    el.dataset.color = color;
+    var val = (mode === 'x2' && x2 && x2.energy) ? (x2.energy[color] || 0) : 0;
+    var pips = el.querySelectorAll('.pip');
+    for (var i = 0; i < pips.length; i++) pips[i].classList.toggle('filled', i < val);
+    var num = el.querySelector('.energy-num');
+    if (num) num.textContent = val;
+    // pulso curto quando a energia SOBE
+    if (mode === 'x2' && energyShown[color] >= 0 && val > energyShown[color]) {
+      el.classList.remove('bump');
+      void el.offsetWidth; // força reflow p/ reiniciar a animação
+      el.classList.add('bump');
+    }
+    energyShown[color] = mode === 'x2' ? val : -1;
   }
 
   function renderDrawBanner(snap) {
@@ -688,6 +817,178 @@
       S.end();
       if (state.result !== 'draw') confetti();
     }
+  }
+
+  // ================= XADREZ 2 — PODERES =================
+  // Estado PARCIAL reconstruído do snapshot, no formato que canUsePower/powerTargets
+  // esperam (sem castling/history/enPassant/halfmove). martyrs vira mapa id->true.
+  function x2PartialState() {
+    var info = x2 || { energy: { w: 0, b: 0 }, used: {}, martyrs: [], walls: [], powerUsedThisTurn: false, mustMove: false };
+    var martyrsById = {};
+    (info.martyrs || []).forEach(function (pos) {
+      var mp = state.board[pos[0]] && state.board[pos[0]][pos[1]];
+      if (mp && mp.id) martyrsById[mp.id] = true;
+    });
+    return {
+      mode: 'x2',
+      board: state.board, // peças já vêm com id no snapshot do x2
+      turn: state.turn,
+      status: state.status,
+      energy: info.energy || { w: 0, b: 0 },
+      used: info.used || {},
+      martyrs: martyrsById,
+      walls: info.walls || [],
+      powerUsedThisTurn: !!info.powerUsedThisTurn,
+      mustMove: !!info.mustMove,
+    };
+  }
+
+  // Estado parcial + campos clássicos — suficiente p/ legalMovesFrom do motor x2
+  function x2FullState() {
+    var st = x2PartialState();
+    st.castling = state.castling;
+    st.enPassant = state.enPassant;
+    st.halfmove = 0;
+    st.fullmove = 1;
+    st.history = [];
+    st.lastMove = null;
+    return st;
+  }
+
+  function safeCanUse(power, from) {
+    var eng = E2();
+    if (!eng) return { ok: false, reason: 'motor do Xadrez 2 não carregado' };
+    try { return eng.canUsePower(x2PartialState(), power, from) || { ok: false, reason: 'indisponível' }; }
+    catch (e) { return { ok: false, reason: 'indisponível' }; }
+  }
+
+  function safePowerTargets(power, args) {
+    var eng = E2();
+    if (!eng) return [];
+    try { return eng.powerTargets(x2PartialState(), power, args) || []; }
+    catch (e) { return []; }
+  }
+
+  function martyrAt(r, c) {
+    if (!x2 || !x2.martyrs) return false;
+    return x2.martyrs.some(function (m) { return m[0] === r && m[1] === c; });
+  }
+
+  function isAimTarget(r, c) {
+    return !!powerAim && powerAim.targets.some(function (t) { return t[0] === r && t[1] === c; });
+  }
+
+  // Painel de poderes: um botão por poder do tipo da peça selecionada
+  function renderPowerPanel() {
+    if (!powerPanelEl) return;
+    var eng = E2();
+    var p = selected ? state.board[selected[0]][selected[1]] : null;
+    var show = mode === 'x2' && eng && x2 && !x2.mustMove && // 1 poder por turno: some durante o mustMove
+      iAmPlayer() && myTurnNow() && p && p.color === myColor;
+    if (!show) {
+      powerPanelEl.classList.add('hidden');
+      powerPanelEl.innerHTML = '';
+      return;
+    }
+    powerPanelEl.innerHTML = '';
+    var any = false;
+    Object.keys(eng.POWERS).forEach(function (key) {
+      var def = eng.POWERS[key];
+      if (def.piece !== p.type) return;
+      any = true;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'power-btn';
+      btn.dataset.power = key;
+      btn.textContent = '⚡' + def.label + ' (' + def.cost + ')';
+      var chk = safeCanUse(key, selected);
+      if (!chk.ok) {
+        btn.disabled = true;
+        btn.title = chk.reason || 'indisponível';
+      }
+      if (powerAim && powerAim.power === key) btn.classList.add('aiming');
+      btn.addEventListener('click', function () { onPowerBtn(key); });
+      powerPanelEl.appendChild(btn);
+    });
+    powerPanelEl.classList.toggle('hidden', !any);
+  }
+
+  function onPowerBtn(power) {
+    if (!selected || !myTurnNow()) return;
+    if (powerAim && powerAim.power === power) { cancelAim(); return; } // clicar de novo cancela a mira
+    var from = [selected[0], selected[1]];
+    // martírio não tem alvo: dispara direto (ação extra; o lance ainda é devido)
+    if (power === 'martirio') { sendPower('martirio', { from: from }); return; }
+    var tgs = safePowerTargets(power, { from: from });
+    if (!tgs.length) { flashStatus('Sem alvos disponíveis para este poder.'); return; }
+    powerAim = { power: power, from: from, stage: 1, mid: null, targets: tgs };
+    targets = []; // esconde os dots de lance normal durante a mira
+    renderBoard(false);
+    renderPowerPanel();
+  }
+
+  function handlePowerTargetClick(r, c) {
+    var aim = powerAim;
+    // saltoDuplo em duas etapas: 1ª escolhe o pouso intermediário, 2ª o final
+    if (aim.power === 'saltoDuplo' && aim.stage === 1) {
+      var mid = [r, c];
+      var second = safePowerTargets('saltoDuplo', { from: aim.from, mid: mid });
+      if (second.length) {
+        aim.stage = 2; aim.mid = mid; aim.targets = second;
+        renderBoard(false);
+        return;
+      }
+      // sem 2º salto: se capturou um mártir armado, o lance termina ali mesmo
+      if (martyrAt(r, c)) { sendPower('saltoDuplo', { from: aim.from, mid: mid, to: mid }); return; }
+      flashStatus('Sem segundo salto possível a partir dessa casa.');
+      cancelAim();
+      return;
+    }
+    sendPower(aim.power, buildPowerArgs(aim.power, aim.from, aim.mid, [r, c]));
+  }
+
+  // Monta os args no formato exato do contrato de usePower
+  function buildPowerArgs(power, from, mid, to) {
+    if (power === 'investida') return { from: from }; // destino é determinístico (2 à frente)
+    if (power === 'saltoDuplo') return { from: from, mid: mid, to: to };
+    if (power === 'mudancaCor' || power === 'dominio') return { from: from, to: to };
+    if (power === 'muralha') return { from: from, at: to };
+    if (power === 'fugaReal') return { from: from, target: to };
+    return { from: from };
+  }
+
+  function sendPower(power, args) {
+    powerAim = null;
+    selected = null; targets = [];
+    renderBoard(false);
+    renderPowerPanel();
+    post('/power', { clientId: clientId, power: power, args: args }).then(function (res) {
+      if (res && res.snapshot) applySnapshot(res.snapshot);
+      if (res && res.error) flashStatus(res.error);
+    });
+  }
+
+  function cancelAim() {
+    if (!powerAim) return;
+    powerAim = null;
+    if (selected) targets = computeTargets(selected[0], selected[1]); // volta aos dots normais
+    renderBoard(false);
+    renderPowerPanel();
+  }
+
+  // Mensagem breve no status (ex.: erro retornado pelo /power)
+  function flashStatus(text) {
+    if (statusFlashTimer) clearTimeout(statusFlashTimer);
+    statusEl.className = 'status err';
+    statusEl.textContent = text;
+    statusFlashTimer = setTimeout(function () { statusFlashTimer = null; renderStatus(); }, 2600);
+  }
+
+  function setMode(m) {
+    if (m === mode) return; // evita reset acidental ao clicar no modo já ativo
+    post('/setmode', { clientId: clientId, mode: m }).then(function (res) {
+      if (res && res.snapshot) applySnapshot(res.snapshot);
+    });
   }
 
   // ================= CHAT =================
@@ -759,6 +1060,18 @@
 
   // ================= BOTÕES / EVENTOS =================
   function wireUI() {
+    // modo de jogo (Clássico / ⚡ Xadrez 2)
+    $('modeClassic').addEventListener('click', function () { setMode('classic'); });
+    $('modeX2').addEventListener('click', function () { setMode('x2'); });
+
+    // clique fora do tabuleiro/painel cancela a mira de poder
+    document.addEventListener('pointerdown', function (e) {
+      if (!powerAim) return;
+      var t = e.target;
+      if (t && t.closest && (t.closest('#board') || t.closest('#powerPanel'))) return;
+      cancelAim();
+    }, true);
+
     $('flipBtn').addEventListener('click', function () {
       orientation = orientation === 'w' ? 'b' : 'w';
       placeSquares(); renderBoard(false); renderPlayerBars();
@@ -832,6 +1145,7 @@
   }
 
   // ================= INÍCIO =================
+  document.body.dataset.mode = mode; // 'classic' até o snapshot dizer o contrário
   $('nameInput').value = myName;
   updateSoundBtn();
   setupBoard();

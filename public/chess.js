@@ -51,7 +51,7 @@
       var row = [];
       for (var c = 0; c < 8; c++) {
         var p = state.board[r][c];
-        row.push(p ? { color: p.color, type: p.type } : null);
+        row.push(p ? { color: p.color, type: p.type, id: p.id } : null);
       }
       board.push(row);
     }
@@ -238,6 +238,7 @@
   function addCastling(state, r, c, color, add) {
     var board = state.board;
     var rights = state.castling;
+    if (!rights) return; // estado parcial (cliente x2) não tem direitos de roque
     var backRow = color === 'w' ? 0 : 7;
     if (r !== backRow || c !== 4) return; // rei precisa estar na casa inicial
     if (inCheck(board, color)) return; // não pode rocar em xeque
@@ -272,7 +273,7 @@
       board[move.from[0]][move.to[1]] = null;
     }
     if (move.promotion) {
-      board[move.to[0]][move.to[1]] = { color: color, type: move.promotion };
+      board[move.to[0]][move.to[1]] = { color: color, type: move.promotion, id: p.id };
     }
     if (move.castle) {
       var backRow = move.from[0];
@@ -300,7 +301,7 @@
       var row = [];
       for (var c = 0; c < 8; c++) {
         var p = board[r][c];
-        row.push(p ? { color: p.color, type: p.type } : null);
+        row.push(p ? { color: p.color, type: p.type, id: p.id } : null);
       }
       nb.push(row);
     }

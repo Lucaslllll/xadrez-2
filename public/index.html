@@ -39,6 +39,11 @@
               <div class="who" id="topName">—</div>
               <span class="captured" id="topCaptured"></span>
               <span class="advantage" id="topAdv"></span>
+              <!-- Energia (só no Xadrez 2) -->
+              <div class="energy" id="topEnergy" data-color="b">
+                <span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span>
+                <span class="energy-num">0</span>
+              </div>
             </div>
           </div>
           <div class="clock" id="topClock">10:00</div>
@@ -67,6 +72,9 @@
           </div>
         </div>
 
+        <!-- Painel de poderes (Xadrez 2): aparece ao selecionar uma peça sua na sua vez -->
+        <div id="powerPanel" class="power-panel hidden"></div>
+
         <!-- Jogador de baixo (você) -->
         <div class="player-bar">
           <div class="player-info">
@@ -75,6 +83,11 @@
               <div class="who" id="bottomName">—</div>
               <span class="captured" id="bottomCaptured"></span>
               <span class="advantage" id="bottomAdv"></span>
+              <!-- Energia (só no Xadrez 2) -->
+              <div class="energy" id="bottomEnergy" data-color="w">
+                <span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span><span class="pip"></span>
+                <span class="energy-num">0</span>
+              </div>
             </div>
           </div>
           <div class="clock" id="bottomClock">10:00</div>
@@ -82,6 +95,15 @@
       </main>
 
       <aside>
+        <!-- Modo de jogo: Clássico ou Xadrez 2 (com poderes) -->
+        <div class="card">
+          <div class="label">Modo</div>
+          <div class="mode-grid">
+            <button id="modeClassic" class="mode-btn active">Clássico</button>
+            <button id="modeX2" class="mode-btn">⚡ Xadrez 2</button>
+          </div>
+        </div>
+
         <div class="card status-card">
           <div class="label">Situação</div>
           <div id="status" class="status">Aguardando…</div>
@@ -149,6 +171,7 @@
   </div>
 
   <script src="chess.js"></script>
+  <script src="chess2.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
