@@ -53,6 +53,7 @@
   var clockBase = { w: 600000, b: 600000, activeColor: 'w', running: false, unlimited: false, at: 0 };
   var lastLowBeep = -1;
   var resultShownFor = -1;
+  var endSceneSignature = '';
 
   // drag
   var drag = { active: false, from: null, candidate: false, startX: 0, startY: 0, floatEl: null };
@@ -78,6 +79,23 @@
 
   var squaresEl = []; // squaresEl[r][c]
   var pieceEls = [];  // pieceEls[r][c] elemento da peça atual
+  var cinemaTimers = [], cinemaRun = 0;
+  var cinema = { duration: 800, intensity: 1, particles: 10, color: '#ffe02f' };
+  try { cinema = Object.assign(cinema, JSON.parse(localStorage.getItem('chessCinemaSettings') || '{}')); } catch (e) {}
+
+  function clearCinema() {
+    cinemaRun++;
+    cinemaTimers.forEach(clearTimeout);
+    cinemaTimers = [];
+    var staleLayer = document.getElementById('cinematicLayer');
+    if (staleLayer) staleLayer.innerHTML = '';
+    for (var cr = 0; cr < 8; cr++) {
+      for (var cc = 0; cc < 8; cc++) {
+        if (pieceEls[cr] && pieceEls[cr][cc]) pieceEls[cr][cc].style.visibility = '';
+        if (squaresEl[cr] && squaresEl[cr][cc]) squaresEl[cr][cc].classList.remove('cinema-origin', 'cinema-target');
+      }
+    }
+  }
 
   // ================= SOM (WebAudio sintetizado) =================
   var muted = localStorage.getItem('chessMuted') === '1';
@@ -109,6 +127,17 @@
     end: function () { tone(440, 0.2, 'sine', 0.18); tone(330, 0.25, 'sine', 0.16, 0.12); tone(262, 0.4, 'sine', 0.16, 0.24); },
     notify: function () { tone(760, 0.07, 'sine', 0.12); },
     low: function () { tone(880, 0.06, 'square', 0.1); },
+    // Novos sons de poder para o modo arcade
+    powerInvestida: function () { tone(494, 0.1, 'sine', 0.12); },   // ♩ nota alta
+    powerMartirio: function () { tone(294, 0.15, 'sawtooth', 0.14); tone(262, 0.1, 'square', 0.1, 0.02); }, // som escuro de martírio
+    powerSaltoDuplo: function () { tone(523, 0.08, 'triangle', 0.14); tone(440, 0.08, 'triangle', 0.14, 0.05); }, // som ágil do cavalo
+    powerMudancaCor: function () { tone(392, 0.1, 'sine', 0.12); },   // som suave de bispo
+    powerMuralha: function () { tone(247, 0.2, 'sine', 0.1); },      // som sólido de muralha
+    powerDominio: function () { tone(587, 0.1, 'square', 0.14); },   // som dominante da dama
+    powerFugaReal: function () { tone(523, 0.12, 'sine', 0.12); tone(659, 0.12, 'sine', 0.12, 0.05); }, // som real do rei
+    endWin: function () { tone(523, 0.12, 'triangle', 0.14); tone(659, 0.12, 'triangle', 0.14, 0.12); tone(784, 0.24, 'triangle', 0.15, 0.24); },
+    endDraw: function () { tone(440, 0.16, 'sine', 0.12); tone(392, 0.2, 'sine', 0.1, 0.16); },
+    endTimeout: function () { tone(220, 0.13, 'square', 0.14); tone(196, 0.2, 'square', 0.12, 0.15); },
   };
   function updateSoundBtn() { $('soundBtn').textContent = muted ? '🔇' : '🔊'; $('soundBtn').classList.toggle('muted', muted); }
 
@@ -184,7 +213,21 @@
   var latestPlayers = null;
   function applyPlayers(players) { latestPlayers = players; renderPlayerBars(); maybeRejoin(); }
 
+  function sameBoard(a, b) {
+    if (!a || !b) return false;
+    for (var r = 0; r < 8; r++) for (var c = 0; c < 8; c++) {
+      var x = a[r][c], y = b[r][c];
+      if (x === y) continue;
+      if (!x || !y || x.type !== y.type || x.color !== y.color) return false;
+    }
+    return true;
+  }
+
   function applySnapshot(snap) {
+    var priorHistoryLength = state.history.length;
+    var priorBoard = state.board, priorStatus = state.status, priorMode = mode;
+    var priorX2Board = JSON.stringify(x2 && [x2.walls || [], x2.martyrs || []]);
+    var boardChanged = !sameBoard(priorBoard, snap.board);
     prevBoard = state.board;
     state.board = snap.board;
     state.turn = snap.turn;
@@ -206,6 +249,7 @@
     mode = snap.mode === 'x2' ? 'x2' : 'classic';
     document.body.dataset.mode = mode;
     x2 = (mode === 'x2' && snap.x2) ? snap.x2 : null;
+    var x2BoardChanged = priorX2Board !== JSON.stringify(x2 && [x2.walls || [], x2.martyrs || []]);
     if (modeClassicBtn && modeX2Btn) {
       modeClassicBtn.classList.toggle('active', mode === 'classic');
       modeX2Btn.classList.toggle('active', mode === 'x2');
@@ -214,6 +258,7 @@
     // relógio — tolera snapshot de servidor antigo (sem campo clock),
     // senão um TypeError aqui mataria premove, lista de lances e tudo mais
     var ck = snap.clock || { w: 0, b: 0, activeColor: 'w', running: false, initial: 0, increment: 0, unlimited: true };
+    if ((priorHistoryLength > (snap.history || []).length) || (tc.initial != null && ck.initial !== tc.initial)) resetClockMoments();
     clockBase = {
       w: ck.w, b: ck.b, activeColor: ck.activeColor,
       running: ck.running, unlimited: ck.unlimited, at: performance.now(),
@@ -229,6 +274,7 @@
 
     var isReset = snap.resetCount !== lastResetCount;
     if (isReset) {
+      clearCinema();
       lastResetCount = snap.resetCount;
       selected = null; targets = []; premove = null;
       powerAim = null;
@@ -245,7 +291,11 @@
     var grew = state.history.length > prevHistoryLen;
     // a mira de poder só sobrevive se nada mudou e ainda é a minha vez
     if (powerAim && (isReset || grew || !myTurnNow())) powerAim = null;
-    renderBoard(grew && !isReset);
+    // O servidor envia snapshots frequentes para sincronizar os relógios. Não
+    // reconstrói 64 casas se posição, estado visual e efeitos de tabuleiro não mudaram.
+    if (boardChanged || priorStatus !== state.status || priorMode !== mode || x2BoardChanged || isReset) {
+      renderBoard(grew && !isReset);
+    }
     if (grew && !isReset) playMoveSound(state.history[state.history.length - 1]);
     prevHistoryLen = state.history.length;
 
@@ -405,45 +455,48 @@
   }
 
   function animateLastMove() {
+    clearCinema();
+    var run = cinemaRun;
+    var layer = document.getElementById('cinematicLayer');
+    if (!layer) { layer = document.createElement('div'); layer.id = 'cinematicLayer'; layer.className = 'cinematic-layer'; layer.setAttribute('aria-hidden','true'); $('board').appendChild(layer); }
     var from = state.lastMove.from, to = state.lastMove.to;
     var pe = pieceEls[to[0]][to[1]];
-    if (!pe) return;
+    var mover = prevBoard && prevBoard[from[0]][from[1]];
+    if (!pe && !mover) return;
     var a = squareCenter(from[0], from[1]);
     var b = squareCenter(to[0], to[1]);
-    var dx = a.x - b.x, dy = a.y - b.y;
-
-    // peça capturada: fade-out (clone)
-    if (prevBoard) {
-      var capAt = null;
-      if (prevBoard[to[0]] && prevBoard[to[0]][to[1]]) capAt = to;
-      else {
-        // en passant: peão capturado na fileira de origem, coluna de destino
-        var moved = state.board[to[0]][to[1]];
-        if (moved && moved.type === 'p' && from[1] !== to[1] && prevBoard[from[0]] && prevBoard[from[0]][to[1]]) capAt = [from[0], to[1]];
-      }
-      if (capAt) {
-        var cp = prevBoard[capAt[0]][capAt[1]];
-        if (cp) {
-          var ghost = pieceImg(cp.color + cp.type, 'piece ' + cp.color);
-          ghost.style.position = 'absolute';
-          ghost.style.transition = 'opacity 0.22s ease, transform 0.22s ease';
-          squaresEl[capAt[0]][capAt[1]].appendChild(ghost);
-          requestAnimationFrame(function () { ghost.style.opacity = '0'; ghost.style.transform = 'scale(0.6)'; });
-          setTimeout(function () { ghost.remove(); }, 240);
-        }
-      }
+    var dx = b.x - a.x, dy = b.y - a.y;
+    var boardRect = $('board').getBoundingClientRect();
+    var notation = state.history[state.history.length - 1] || '';
+    var prevTo = prevBoard && prevBoard[to[0]][to[1]];
+    var capAt = prevTo && (!mover || prevTo.color !== mover.color) ? to : null;
+    if (!capAt && mover && mover.type === 'p' && from[1] !== to[1] && prevBoard[from[0]][to[1]]) capAt = [from[0], to[1]];
+    var captured = capAt && prevBoard[capAt[0]][capAt[1]];
+    var reduced = isReducedMotion();
+    var duration = reduced ? 180 : cinema.duration;
+    var sprite = pieceImg(mover ? mover.color + mover.type : pe.dataset.code, 'cinema-sprite');
+    var startBox = squaresEl[from[0]][from[1]].getBoundingClientRect();
+    sprite.style.left = (startBox.left - boardRect.left) + 'px'; sprite.style.top = (startBox.top - boardRect.top) + 'px';
+    sprite.style.width = startBox.width + 'px'; sprite.style.height = startBox.height + 'px';
+    layer.appendChild(sprite);
+    if (pe) pe.style.visibility = 'hidden';
+    squaresEl[from[0]][from[1]].classList.add('cinema-origin'); squaresEl[to[0]][to[1]].classList.add('cinema-target');
+    var isSpecial = Boolean(captured) || notation.indexOf('=') >= 0 || state.status === 'check' || state.status === 'checkmate';
+    var moveMs = captured ? Math.round(duration * .4) : Math.min(duration, 260);
+    var cleanupMs = isSpecial ? duration : Math.min(duration, moveMs + 40);
+    requestAnimationFrame(function(){ if(run !== cinemaRun)return; if(mover&&mover.type==='n'&&!reduced&&sprite.animate){sprite.animate([{transform:'translate(0,0)'},{transform:'translate('+Math.round(dx*.5)+'px,'+Math.round(dy*.5-24)+'px) scale(1.12)'},{transform:'translate('+dx+'px,'+dy+'px)'}],{duration:moveMs,easing:'cubic-bezier(.2,.7,.3,1)',fill:'forwards'});}else{sprite.style.transition='transform '+moveMs+'ms cubic-bezier(.2,.7,.3,1)';sprite.style.transform='translate('+dx+'px,'+dy+'px)';} });
+    function burst(x,y,color){
+      var n=reduced?3:Math.min(24,Math.round(cinema.particles*cinema.intensity));
+      for(var i=0;i<n;i++){var dot=document.createElement('i');dot.className='cinema-particle';dot.style.left=(x-boardRect.left)+'px';dot.style.top=(y-boardRect.top)+'px';dot.style.setProperty('--angle',(i*137.5)+'deg');dot.style.setProperty('--particle-color',color);layer.appendChild(dot);}
     }
-
-    pe.style.transition = 'none';
-    pe.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
-    requestAnimationFrame(function () {
-      pe.style.transition = 'transform 0.16s cubic-bezier(.2,.7,.3,1)';
-      pe.style.transform = 'translate(0,0)';
-    });
-    setTimeout(function () { if (pe) { pe.style.transition = ''; pe.style.transform = ''; } }, 200);
+    function word(text, cls, x, y){var el=document.createElement('div');el.className='cinema-word '+cls;el.textContent=text;el.style.left=(x-boardRect.left)+'px';el.style.top=(y-boardRect.top)+'px';layer.appendChild(el);}
+    if(captured){var hit=squareCenter(capAt[0],capAt[1]);cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;burst(hit.x,hit.y,mover&&mover.type==='q'?'#bd65ff':cinema.color);word(mover&&mover.type==='q'?'SHWII!':mover&&mover.type==='n'?'KRAK!':'POW!','impact',hit.x,hit.y);var ghost=pieceImg(captured.color+captured.type,'cinema-captured');ghost.style.left=(hit.x-boardRect.left-startBox.width/2)+'px';ghost.style.top=(hit.y-boardRect.top-startBox.height/2)+'px';ghost.style.width=startBox.width+'px';ghost.style.height=startBox.height+'px';layer.appendChild(ghost);},reduced?0:Math.round(duration*.42)));}
+    if(notation.indexOf('=')>=0){var pc=squareCenter(to[0],to[1]);burst(pc.x,pc.y,cinema.color);word('PROMOÇÃO!','promotion',pc.x,pc.y);}
+    if(state.status==='check'||state.status==='checkmate'){var king=ChessEngine.findKing(state.board,state.turn);if(king){var kp=squareCenter(king[0],king[1]);word(state.status==='checkmate'?'CHECKMATE!':'CHECK!','check',kp.x,kp.y);}}
+    cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;if(pe)pe.style.visibility='';layer.innerHTML='';squaresEl[from[0]][from[1]].classList.remove('cinema-origin');squaresEl[to[0]][to[1]].classList.remove('cinema-target');},cleanupMs));
 
     // torre do roque
-    var mv = state.history[state.history.length - 1] || '';
+    var mv = notation;
     if (mv.indexOf('O-O') >= 0) {
       var back = to[0];
       var rookTo = mv === 'O-O' || mv.indexOf('O-O-O') < 0 ? [back, 5] : [back, 3];
@@ -652,10 +705,27 @@
     if (iAmPlayer() && clockBase.running && clockBase.activeColor === myColor && !clockBase.unlimited) {
       var ms = liveMs(myColor);
       var sec = Math.ceil(ms / 1000);
+      if (ms <= 30000 && ms > 10000 && !clockMoments.thirty) { clockMoments.thirty = true; showMoment('RELÓGIO', '30 SEGUNDOS', 'O tempo começa a apertar.', 'clock'); }
+      if (ms <= 10000 && ms > 0 && !clockMoments.ten) { clockMoments.ten = true; showMoment('CONTAGEM FINAL', '10!', 'Cada segundo vale um lance.', 'clock'); }
+      if (ms > 30000) { clockMoments.thirty = false; clockMoments.ten = false; }
       if (ms <= 10000 && sec !== lastLowBeep && sec > 0) { lastLowBeep = sec; S.low(); }
       if (ms > 10000) lastLowBeep = -1;
     }
     requestAnimationFrame(tickClocks);
+  }
+
+  var clockMoments = { thirty: false, ten: false }, momentTimer = null;
+  function resetClockMoments() {
+    clockMoments.thirty = false; clockMoments.ten = false;
+    var box = $('momentScene');
+    if (box && box.classList.contains('moment-clock')) box.classList.add('hidden');
+  }
+  function showMoment(kicker, word, caption, style) {
+    var box = $('momentScene'); if (!box) return;
+    $('momentKicker').textContent = kicker; $('momentWord').textContent = word; $('momentCaption').textContent = caption;
+    box.className = 'moment-scene moment-' + (style || 'move');
+    clearTimeout(momentTimer);
+    momentTimer = setTimeout(function () { box.classList.add('hidden'); }, 1500);
   }
 
   function renderClock(el, color) {
@@ -775,7 +845,7 @@
     var num = el.querySelector('.energy-num');
     if (num) num.textContent = val;
     // pulso curto quando a energia SOBE
-    if (mode === 'x2' && energyShown[color] >= 0 && val > energyShown[color]) {
+    if (mode === 'x2' && val > energyShown[color]) {
       el.classList.remove('bump');
       void el.offsetWidth; // força reflow p/ reiniciar a animação
       el.classList.add('bump');
@@ -793,11 +863,12 @@
   }
 
   function renderEndOverlay() {
-    if (!state.over) { overlayEl.classList.add('hidden'); return; }
+    if (!state.over) { overlayEl.classList.add('hidden'); overlayEl.dataset.ending = ''; endSceneSignature = ''; return; }
     var reasonText = {
       checkmate: 'Xeque-mate', stalemate: 'Afogamento', resignation: 'Desistência',
       timeout: 'Tempo esgotado', 'timeout-insufficient': 'Tempo (material insuficiente)',
-      agreement: 'Acordo', draw: 'Empate',
+      agreement: 'Acordo', draw: 'Empate', 'fifty-move': 'Regra dos 50 lances',
+      'insufficient-material': 'Material insuficiente para xeque-mate',
     };
     var txt, icon;
     if (state.result === 'draw') { txt = 'Empate'; icon = '🤝'; }
@@ -810,11 +881,23 @@
     overlayIcon.textContent = icon;
     overlayText.textContent = txt;
     overlaySub.textContent = reasonText[state.reason] || '';
+    overlayEl.dataset.ending = state.reason || 'draw';
     overlayEl.classList.remove('hidden');
+
+    var signature = [lastResetCount, state.result, state.reason].join(':');
+    if (signature !== endSceneSignature) {
+      endSceneSignature = signature;
+      var card = overlayEl.querySelector('.overlay-card');
+      card.classList.remove('ending-scene');
+      void card.offsetWidth;
+      card.classList.add('ending-scene');
+    }
 
     if (lastResetCount !== resultShownFor) {
       resultShownFor = lastResetCount;
-      S.end();
+      if (state.reason === 'timeout') S.endTimeout();
+      else if (state.result === 'draw') S.endDraw();
+      else S.endWin();
       if (state.result !== 'draw') confetti();
     }
   }
@@ -957,6 +1040,10 @@
     return { from: from };
   }
 
+  function isReducedMotion() {
+    return Boolean(cinema.reducedMotion) || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
   function sendPower(power, args) {
     powerAim = null;
     selected = null; targets = [];
@@ -964,7 +1051,11 @@
     renderPowerPanel();
     post('/power', { clientId: clientId, power: power, args: args }).then(function (res) {
       if (res && res.snapshot) applySnapshot(res.snapshot);
-      if (res && res.error) flashStatus(res.error);
+      if (res && res.error) {
+        flashStatus(res.error);
+      } else {
+        S['power' + power.charAt(0).toUpperCase() + power.slice(1)](); // som após poder usado
+      }
     });
   }
 
@@ -1060,6 +1151,39 @@
 
   // ================= BOTÕES / EVENTOS =================
   function wireUI() {
+    var cinemaInputs = { color: $('cinemaColor'), duration: $('cinemaDuration'), intensity: $('cinemaIntensity'), particles: $('cinemaParticles') };
+    var reduceMotionInput = $('cinemaReducedMotion');
+    var allowedCinemaColors = ['#ffe02f', '#bd65ff', '#42e8ff', '#ff5b55'];
+    cinema.color = allowedCinemaColors.indexOf(cinema.color) >= 0 ? cinema.color : '#ffe02f';
+    cinema.duration = Math.max(400, Math.min(1400, Number(cinema.duration) || 800));
+    cinema.intensity = Math.max(.4, Math.min(1.6, Number(cinema.intensity) || 1));
+    cinema.particles = Math.max(0, Math.min(24, Math.round(Number(cinema.particles) || 0)));
+    cinema.reducedMotion = Boolean(cinema.reducedMotion);
+    reduceMotionInput.checked = cinema.reducedMotion;
+    document.body.classList.toggle('reduced-motion', cinema.reducedMotion);
+    reduceMotionInput.addEventListener('change', function () {
+      cinema.reducedMotion = reduceMotionInput.checked;
+      document.body.classList.toggle('reduced-motion', cinema.reducedMotion);
+      localStorage.setItem('chessCinemaSettings', JSON.stringify(cinema));
+    });
+    function syncCinemaControls() {
+      cinemaInputs.color.value = cinema.color;
+      cinemaInputs.duration.value = cinema.duration;
+      cinemaInputs.intensity.value = cinema.intensity;
+      cinemaInputs.particles.value = cinema.particles;
+      $('cinemaDurationValue').textContent = cinema.duration + ' ms';
+      $('cinemaIntensityValue').textContent = Number(cinema.intensity).toFixed(1) + '×';
+      $('cinemaParticlesValue').textContent = cinema.particles;
+    }
+    syncCinemaControls();
+    Object.keys(cinemaInputs).forEach(function (key) {
+      cinemaInputs[key].addEventListener('input', function () {
+        cinema[key] = key === 'color' ? cinemaInputs[key].value : Number(cinemaInputs[key].value);
+        syncCinemaControls();
+        localStorage.setItem('chessCinemaSettings', JSON.stringify(cinema));
+      });
+    });
+
     // modo de jogo (Clássico / ⚡ Xadrez 2)
     $('modeClassic').addEventListener('click', function () { setMode('classic'); });
     $('modeX2').addEventListener('click', function () { setMode('x2'); });
@@ -1073,18 +1197,21 @@
     }, true);
 
     $('flipBtn').addEventListener('click', function () {
+      clearCinema();
       orientation = orientation === 'w' ? 'b' : 'w';
       placeSquares(); renderBoard(false); renderPlayerBars();
+      showMoment('PERSPECTIVA', 'GIRO!', 'O tabuleiro muda de lado.', 'flip');
     });
     $('resetBtn').addEventListener('click', function () {
-      if (confirm('Reiniciar a partida para os dois jogadores?')) post('/reset', {});
+      if (confirm('Reiniciar a partida para os dois jogadores?')) { showMoment('NOVO CAPÍTULO', 'RECOMEÇAR!', 'As peças voltam à posição inicial.', 'reset'); post('/reset', {}); }
     });
     $('resignBtn').addEventListener('click', function () {
       if (!iAmPlayer()) return alert('Só jogadores podem desistir.');
-      if (confirm('Desistir da partida?')) post('/action', { clientId: clientId, action: 'resign' });
+      if (confirm('Desistir da partida?')) { showMoment('FIM DE JOGO', 'RECUAR!', 'A partida foi encerrada por desistência.', 'resign'); post('/action', { clientId: clientId, action: 'resign' }); }
     });
     $('drawBtn').addEventListener('click', function () {
       if (!iAmPlayer()) return alert('Só jogadores podem oferecer empate.');
+      showMoment('PROPOSTA', 'EMPATE?', 'Uma trégua está sobre o tabuleiro.', 'draw');
       post('/action', { clientId: clientId, action: 'offer-draw' });
     });
     $('drawAccept').addEventListener('click', function () { post('/action', { clientId: clientId, action: 'accept-draw' }); drawBanner.classList.add('hidden'); });
@@ -1141,7 +1268,25 @@
     var entry = $('entry');
     entry.classList.add('closing');
     setTimeout(function () { entry.classList.add('hidden'); }, 340);
-    join();
+    playOpeningScene();
+  }
+
+  // Cutscene de abertura: decorativa e independente do estado das regras.
+  var openingTimer = null;
+  function finishOpeningScene() {
+    if (openingTimer) { clearTimeout(openingTimer); openingTimer = null; }
+    var scene = $('openingScene');
+    if (!scene || scene.classList.contains('hidden') || scene.classList.contains('opening-exit')) return;
+    scene.classList.add('opening-exit');
+    setTimeout(function () { scene.classList.add('hidden'); scene.classList.remove('opening-exit'); document.body.classList.remove('opening-active'); join(); }, 420);
+  }
+  function playOpeningScene() {
+    var scene = $('openingScene');
+    if (!scene || isReducedMotion()) { join(); return; }
+    document.body.classList.add('opening-active');
+    scene.classList.remove('hidden');
+    $('openingSkip').focus();
+    openingTimer = setTimeout(finishOpeningScene, 6200);
   }
 
   // ================= INÍCIO =================
@@ -1153,6 +1298,8 @@
   wireUI();
   requestAnimationFrame(tickClocks);
   $('entryBtn').addEventListener('click', startGame);
+  $('openingSkip').addEventListener('click', finishOpeningScene);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') finishOpeningScene(); });
   $('nameInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startGame(); });
   if (location.hash.indexOf('auto') >= 0) { startGame(); $('entry').classList.add('hidden'); }
 })();
