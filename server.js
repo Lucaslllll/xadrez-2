@@ -185,7 +185,11 @@ function computeResult() {
   var s = game.state;
   if (s.status === 'checkmate') return { over: true, result: s.winner, reason: 'checkmate' };
   if (s.status === 'stalemate') return { over: true, result: 'draw', reason: 'stalemate' };
-  if (s.status === 'draw') return { over: true, result: 'draw', reason: 'draw' };
+  if (s.status === 'draw') {
+    // Expõe a causa concreta para a cena de fim; o estado do motor já decide o empate.
+    if (s.halfmove >= 100) return { over: true, result: 'draw', reason: 'fifty-move' };
+    return { over: true, result: 'draw', reason: 'insufficient-material' };
+  }
   return { over: false, result: null, reason: null };
 }
 

@@ -20,6 +20,27 @@
     </div>
   </div>
 
+  <section id="openingScene" class="opening-scene hidden" role="dialog" aria-modal="true" aria-labelledby="openingTitle">
+    <div class="opening-halftone" aria-hidden="true"></div>
+    <div class="opening-rays" aria-hidden="true"></div>
+    <div class="opening-copy"><span>DOIS REINOS.</span><span>UM TABULEIRO.</span></div>
+    <div class="opening-board" aria-hidden="true">
+      <div class="opening-piece opening-piece-left">♞</div>
+      <div class="opening-piece opening-piece-right">♜</div>
+      <div class="opening-slash">⚡</div>
+      <div class="opening-sound">CLASH!</div>
+    </div>
+    <div class="opening-title"><p>UMA BATALHA DE ESTRATÉGIA</p><h2 id="openingTitle">XADREZ <b>LAN</b></h2><span>Seu próximo lance muda tudo.</span></div>
+    <button id="openingSkip" class="btn opening-skip">Pular abertura <span aria-hidden="true">»</span></button>
+    <div class="opening-caption" aria-live="polite">Prepare suas peças</div>
+  </section>
+  <div id="momentScene" class="moment-scene hidden" aria-live="assertive" aria-atomic="true">
+    <div class="moment-rays" aria-hidden="true"></div><div class="moment-card">
+      <span id="momentKicker" class="moment-kicker">LANCE DECISIVO</span>
+      <strong id="momentWord">CLASH!</strong><span id="momentCaption">O jogo continua.</span>
+    </div>
+  </div>
+
   <div class="app">
     <header>
       <h1>♟ Xadrez LAN</h1>
@@ -108,6 +129,22 @@
           <div class="label">Situação</div>
           <div id="status" class="status">Aguardando…</div>
         </div>
+
+        <details class="card cinema-settings" id="cinemaSettings">
+          <summary class="label">Efeitos cinematográficos</summary>
+          <label class="motion-toggle" for="cinemaReducedMotion"><span>Reduzir movimento</span><input id="cinemaReducedMotion" type="checkbox"></label>
+          <label for="cinemaColor">Cor do impacto</label>
+          <select id="cinemaColor" class="cinema-control">
+            <option value="#ffe02f">Amarelo</option><option value="#bd65ff">Violeta</option>
+            <option value="#42e8ff">Ciano</option><option value="#ff5b55">Vermelho</option>
+          </select>
+          <label for="cinemaDuration">Duração <output id="cinemaDurationValue">800 ms</output></label>
+          <input id="cinemaDuration" class="cinema-control" type="range" min="400" max="1400" step="100" value="800">
+          <label for="cinemaIntensity">Intensidade <output id="cinemaIntensityValue">1.0×</output></label>
+          <input id="cinemaIntensity" class="cinema-control" type="range" min="0.4" max="1.6" step="0.1" value="1">
+          <label for="cinemaParticles">Partículas <output id="cinemaParticlesValue">10</output></label>
+          <input id="cinemaParticles" class="cinema-control" type="range" min="0" max="24" step="1" value="10">
+        </details>
 
         <!-- Controle de tempo -->
         <div class="card">
