@@ -1,10 +1,20 @@
 {
-  "name": "chess-pqp",
+  "name": "xadrez-2",
   "version": "1.0.0",
-  "description": "Jogo de xadrez completo para jogar via LAN no navegador",
+  "description": "Xadrez para jogar na rede local pelo navegador — modo clássico e Xadrez 2 (energia + poderes). Sem dependências.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node tests/chess1-sanity.test.js && node tests/chess2.test.js"
   },
-  "license": "MIT"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Lucaslllll/xadrez-2.git"
+  },
+  "keywords": ["chess", "xadrez", "lan", "multiplayer", "sse", "no-dependencies"],
+  "author": "Lucas Duarte",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  }
 }

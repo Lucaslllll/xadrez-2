@@ -1,8 +1,18 @@
-# ♟ Xadrez LAN
+# ♟ Xadrez 2
 
 Jogo de xadrez completo para jogar no navegador contra um amigo na mesma rede Wi-Fi/LAN.
 Visual moderno estilo chess.com, com peças SVG, animações e sons. **Sem dependências
-externas** — só precisa do **Node.js**.
+externas** — só precisa do **Node.js** (>= 18).
+
+Dois modos de jogo:
+
+- **Clássico** — xadrez tradicional completo
+- **⚡ Xadrez 2** — xadrez + camada de Energia que habilita poderes por peça
+  ([especificação completa](xadrez-2-regras.md))
+
+| Clássico | ⚡ Xadrez 2 |
+|---|---|
+| ![Modo clássico](docs/classico.png) | ![Modo Xadrez 2](docs/xadrez2.png) |
 
 ## Como jogar
 
@@ -102,14 +112,26 @@ PORT=8080 node server.js
 ## Estrutura
 
 ```
-chess-pqp/
-├── server.js          Servidor (HTTP + SSE, relógios, chat, ações) — sem dependências
+xadrez-2/
+├── server.js               Servidor (HTTP + SSE, modos, relógios, chat) — sem dependências
 ├── public/
 │   ├── index.html
 │   ├── style.css
-│   ├── app.js          Cliente: UI, animações, arrastar, pre-move, sons, confete
-│   ├── chess.js        Motor de xadrez (regras) — compartilhado servidor/navegador
-│   └── pieces/         12 peças em SVG
-├── package.json
-└── README.md
+│   ├── app.js              Cliente: UI, poderes, animações, arrastar, pre-move, sons
+│   ├── chess.js            Motor clássico — compartilhado servidor/navegador
+│   ├── chess2.js           Motor do Xadrez 2 (energia, poderes, muralhas, mártires)
+│   └── pieces/             12 peças em SVG (conjunto Cburnett)
+├── tests/
+│   ├── chess1-sanity.test.js   Sanidade do motor clássico
+│   └── chess2.test.js          57 casos do Xadrez 2 (npm test)
+├── docs/                   Screenshots
+├── xadrez-2-regras.md      Especificação do modo Xadrez 2 (v0.1)
+├── LICENSE                 MIT
+└── package.json
+```
+
+## Testes
+
+```bash
+npm test
 ```
