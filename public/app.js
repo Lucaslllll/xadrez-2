@@ -79,8 +79,19 @@
 
   var squaresEl = []; // squaresEl[r][c]
   var pieceEls = [];  // pieceEls[r][c] elemento da peça atual
-  var cinemaTimers = [], cinemaRun = 0;
-  var cinema = { duration: 800, intensity: 1, particles: 10, color: '#ffe02f' };
+  var cinemaTimers = [], cinemaRun = 0, lastCutsceneHistoryLen = -1, lastServerCinematicKey = null, serverCinematicActive = false;
+  var cinema = { duration: 800, intensity: 1, particles: 10, color: '#ffe02f', reducedMotion: false, cutscenes: true };
+  var seenPowerLogCount = 0, powerCardTimer = null;
+  var powerNames = { investida:'Investida', martirio:'Martírio', saltoDuplo:'Salto Duplo', mudancaCor:'Mudança de Cor', muralha:'Muralha', dominio:'Domínio', fugaReal:'Fuga Real' };
+  function showPowerCard(entry) {
+    var card = $('powerSplash'); if (!card || !entry) return;
+    if (powerCardTimer) clearTimeout(powerCardTimer);
+    card.innerHTML = '<b>⚡ PODER REVELADO</b><strong></strong><span></span>';
+    card.querySelector('strong').textContent = powerNames[entry.power] || 'Poder';
+    card.querySelector('span').textContent = 'Custo de energia · ' + (entry.detail || 'Habilidade ativada');
+    card.classList.remove('hidden');
+    powerCardTimer = setTimeout(function(){ card.classList.add('hidden'); }, 1050);
+  }
   try { cinema = Object.assign(cinema, JSON.parse(localStorage.getItem('chessCinemaSettings') || '{}')); } catch (e) {}
 
   function clearCinema() {
@@ -100,6 +111,9 @@
   // ================= SOM (WebAudio sintetizado) =================
   var muted = localStorage.getItem('chessMuted') === '1';
   var actx = null;
+  var sfxVolume = Math.max(0, Math.min(1, Number(localStorage.getItem('chessSfxVolume') || .7)));
+  var musicVolume = Math.max(0, Math.min(.4, Number(localStorage.getItem('chessMusicVolume') || .2)));
+  var musicTimer = null, musicStep = 0;
   function audio() {
     if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
     if (actx && actx.state === 'suspended') actx.resume();
@@ -112,11 +126,21 @@
     var o = a.createOscillator(), g = a.createGain();
     o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain || 0.18, t + 0.008);
+    g.gain.exponentialRampToValueAtTime((gain || 0.18) * sfxVolume, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g); g.connect(a.destination);
     o.start(t); o.stop(t + dur + 0.02);
   }
+  function musicTick() {
+    if (muted || document.hidden || musicVolume <= 0) return;
+    var a = audio(); if (!a) return;
+    var notes = [110, 0, 164.81, 0, 130.81, 0, 196, 0], freq = notes[musicStep++ % notes.length], t = a.currentTime;
+    if (!freq) return;
+    var o = a.createOscillator(), g = a.createGain(); o.type = 'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(musicVolume * .12,t+.12); g.gain.exponentialRampToValueAtTime(.0001,t+.75);
+    o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+.8);
+  }
+  function startMusic() { if (!musicTimer) musicTimer = setInterval(musicTick, 500); }
   var S = {
     move: function () { tone(330, 0.09, 'triangle', 0.16); },
     move2: function () { tone(262, 0.1, 'triangle', 0.14); },
@@ -197,6 +221,7 @@
     var changed = color !== myColor;
     myColor = color;
     document.body.dataset.mycolor = color; // sinal p/ depuração e testes
+    window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: state.turn, mode: mode } }));
     if (changed) { selected = null; targets = []; premove = null; }
     // Suas peças sempre embaixo (como no chess.com); espectador mantém a vista atual
     var newOrient = color === 'w' ? 'w' : color === 'b' ? 'b' : orientation;
@@ -248,7 +273,13 @@
     // Modo de jogo + dados do Xadrez 2
     mode = snap.mode === 'x2' ? 'x2' : 'classic';
     document.body.dataset.mode = mode;
+    document.body.dataset.turn = snap.turn;
     x2 = (mode === 'x2' && snap.x2) ? snap.x2 : null;
+    window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: snap.turn, mode: mode } }));
+    var powerLog = x2 && x2.powerLog || [];
+    if (powerLog.length < seenPowerLogCount) seenPowerLogCount = 0;
+    if (powerLog.length > seenPowerLogCount && cinema.cutscenes) showPowerCard(powerLog[powerLog.length - 1]);
+    seenPowerLogCount = powerLog.length;
     var x2BoardChanged = priorX2Board !== JSON.stringify(x2 && [x2.walls || [], x2.martyrs || []]);
     if (modeClassicBtn && modeX2Btn) {
       modeClassicBtn.classList.toggle('active', mode === 'classic');
@@ -259,6 +290,9 @@
     // senão um TypeError aqui mataria premove, lista de lances e tudo mais
     var ck = snap.clock || { w: 0, b: 0, activeColor: 'w', running: false, initial: 0, increment: 0, unlimited: true };
     if ((priorHistoryLength > (snap.history || []).length) || (tc.initial != null && ck.initial !== tc.initial)) resetClockMoments();
+    var cin = snap.cinematic || null;
+    clockPaused = Boolean(ck.paused || (cin && cin.active));
+    serverCinematicActive = Boolean(cin && cin.active);
     clockBase = {
       w: ck.w, b: ck.b, activeColor: ck.activeColor,
       running: ck.running, unlimited: ck.unlimited, at: performance.now(),
@@ -275,6 +309,10 @@
     var isReset = snap.resetCount !== lastResetCount;
     if (isReset) {
       clearCinema();
+      finishCutscene(false);
+      lastCutsceneHistoryLen = state.history.length;
+      lastServerCinematicKey = null;
+      serverCinematicActive = false;
       lastResetCount = snap.resetCount;
       selected = null; targets = []; premove = null;
       powerAim = null;
@@ -303,6 +341,7 @@
     renderPowerPanel();
     renderDrawBanner(snap);
     renderEndOverlay();
+    syncServerCinematic(cin);
     maybeRejoin(); // servidor pode ter reiniciado e nossa vaga estar livre
 
     // Executa pre-move se agora for a minha vez
@@ -409,9 +448,12 @@
         var curCode = cur ? cur.dataset.code : null;
         if (code !== curCode) {
           if (cur) cur.remove();
+          var oldMark = sq.querySelector('.piece-id'); if (oldMark) oldMark.remove();
           if (code) {
             var pe = pieceImg(code, 'piece ' + p.color);
             sq.appendChild(pe);
+            var marks = { k: 'Rei', q: 'Dama', r: 'Torre', b: 'Bispo', n: 'Cavalo', p: 'Peão' };
+            var mark = document.createElement('span'); mark.className = 'piece-id'; mark.textContent = marks[p.type]; mark.setAttribute('aria-hidden', 'true'); sq.appendChild(mark);
             pieceEls[r][c] = pe;
           } else {
             pieceEls[r][c] = null;
@@ -474,30 +516,59 @@
     var captured = capAt && prevBoard[capAt[0]][capAt[1]];
     var reduced = isReducedMotion();
     var duration = reduced ? 180 : cinema.duration;
-    var sprite = pieceImg(mover ? mover.color + mover.type : pe.dataset.code, 'cinema-sprite');
+    var use3d = mode === 'x2' && document.body.classList.contains('x2-3d-active');
+    if (use3d) window.dispatchEvent(new CustomEvent('chess3d-move', { detail: { from: from, to: to, notation: notation, duration: duration } }));
+    var sprite = use3d ? null : pieceImg(mover ? mover.color + mover.type : pe.dataset.code, 'cinema-sprite');
     var startBox = squaresEl[from[0]][from[1]].getBoundingClientRect();
-    sprite.style.left = (startBox.left - boardRect.left) + 'px'; sprite.style.top = (startBox.top - boardRect.top) + 'px';
-    sprite.style.width = startBox.width + 'px'; sprite.style.height = startBox.height + 'px';
-    layer.appendChild(sprite);
-    if (pe) pe.style.visibility = 'hidden';
+    if (sprite) { sprite.style.left = (startBox.left - boardRect.left) + 'px'; sprite.style.top = (startBox.top - boardRect.top) + 'px'; sprite.style.width = startBox.width + 'px'; sprite.style.height = startBox.height + 'px'; layer.appendChild(sprite); }
+    if (pe && !use3d) pe.style.visibility = 'hidden';
     squaresEl[from[0]][from[1]].classList.add('cinema-origin'); squaresEl[to[0]][to[1]].classList.add('cinema-target');
     var isSpecial = Boolean(captured) || notation.indexOf('=') >= 0 || state.status === 'check' || state.status === 'checkmate';
     var moveMs = captured ? Math.round(duration * .4) : Math.min(duration, 260);
     var cleanupMs = isSpecial ? duration : Math.min(duration, moveMs + 40);
-    requestAnimationFrame(function(){ if(run !== cinemaRun)return; if(mover&&mover.type==='n'&&!reduced&&sprite.animate){sprite.animate([{transform:'translate(0,0)'},{transform:'translate('+Math.round(dx*.5)+'px,'+Math.round(dy*.5-24)+'px) scale(1.12)'},{transform:'translate('+dx+'px,'+dy+'px)'}],{duration:moveMs,easing:'cubic-bezier(.2,.7,.3,1)',fill:'forwards'});}else{sprite.style.transition='transform '+moveMs+'ms cubic-bezier(.2,.7,.3,1)';sprite.style.transform='translate('+dx+'px,'+dy+'px)';} });
+    requestAnimationFrame(function(){
+      if(run !== cinemaRun)return;
+      if(!sprite)return;
+      if(mover&&mover.type==='n'&&!reduced&&sprite.animate){
+        var legX = Math.abs(dx) > Math.abs(dy) ? dx : 0;
+        var legY = Math.abs(dx) > Math.abs(dy) ? 0 : dy;
+        sprite.animate([
+          {transform:'translate(0,0) scale(1) rotate(0deg)'},
+          {transform:'translate('+Math.round(legX*.55)+'px,'+Math.round(legY*.55-18)+'px) scale(1.18) rotate(-8deg)'},
+          {transform:'translate('+Math.round(dx*.78)+'px,'+Math.round(dy*.78-26)+'px) scale(1.24) rotate(6deg)'},
+          {transform:'translate('+dx+'px,'+dy+'px) scale(1) rotate(0deg)'}
+        ],{duration:Math.max(moveMs,260),easing:'cubic-bezier(.22,.85,.28,1.08)',fill:'forwards'});
+        cinemaTimers.push(setTimeout(function(){
+          if(run!==cinemaRun)return;
+          var ring=document.createElement('div');
+          ring.className='cinema-landing-ring';
+          ring.style.left=(b.x-boardRect.left)+'px';
+          ring.style.top=(b.y-boardRect.top)+'px';
+          ring.style.width=Math.round(startBox.width*.9)+'px';
+          ring.style.height=Math.round(startBox.height*.9)+'px';
+          layer.appendChild(ring);
+        },Math.max(moveMs,260)-50));
+      }else{
+        sprite.style.transition='transform '+moveMs+'ms cubic-bezier(.2,.7,.3,1)';
+        sprite.style.transform='translate('+dx+'px,'+dy+'px)';
+      }
+    });
     function burst(x,y,color){
       var n=reduced?3:Math.min(24,Math.round(cinema.particles*cinema.intensity));
       for(var i=0;i<n;i++){var dot=document.createElement('i');dot.className='cinema-particle';dot.style.left=(x-boardRect.left)+'px';dot.style.top=(y-boardRect.top)+'px';dot.style.setProperty('--angle',(i*137.5)+'deg');dot.style.setProperty('--particle-color',color);layer.appendChild(dot);}
     }
     function word(text, cls, x, y){var el=document.createElement('div');el.className='cinema-word '+cls;el.textContent=text;el.style.left=(x-boardRect.left)+'px';el.style.top=(y-boardRect.top)+'px';layer.appendChild(el);}
-    if(captured){var hit=squareCenter(capAt[0],capAt[1]);cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;burst(hit.x,hit.y,mover&&mover.type==='q'?'#bd65ff':cinema.color);word(mover&&mover.type==='q'?'SHWII!':mover&&mover.type==='n'?'KRAK!':'POW!','impact',hit.x,hit.y);var ghost=pieceImg(captured.color+captured.type,'cinema-captured');ghost.style.left=(hit.x-boardRect.left-startBox.width/2)+'px';ghost.style.top=(hit.y-boardRect.top-startBox.height/2)+'px';ghost.style.width=startBox.width+'px';ghost.style.height=startBox.height+'px';layer.appendChild(ghost);},reduced?0:Math.round(duration*.42)));}
+    if(captured){var hit=squareCenter(capAt[0],capAt[1]);cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;burst(hit.x,hit.y,mover&&mover.type==='q'?'#bd65ff':cinema.color);word(mover&&mover.type==='q'?'SHWII!':mover&&mover.type==='n'?'KRAK!':'POW!','impact',hit.x,hit.y);if(!use3d){var ghost=pieceImg(captured.color+captured.type,'cinema-captured');ghost.style.left=(hit.x-boardRect.left-startBox.width/2)+'px';ghost.style.top=(hit.y-boardRect.top-startBox.height/2)+'px';ghost.style.width=startBox.width+'px';ghost.style.height=startBox.height+'px';layer.appendChild(ghost);}},reduced?0:Math.round(duration*.42)));}
     if(notation.indexOf('=')>=0){var pc=squareCenter(to[0],to[1]);burst(pc.x,pc.y,cinema.color);word('PROMOÇÃO!','promotion',pc.x,pc.y);}
     if(state.status==='check'||state.status==='checkmate'){var king=ChessEngine.findKing(state.board,state.turn);if(king){var kp=squareCenter(king[0],king[1]);word(state.status==='checkmate'?'CHECKMATE!':'CHECK!','check',kp.x,kp.y);}}
-    cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;if(pe)pe.style.visibility='';layer.innerHTML='';squaresEl[from[0]][from[1]].classList.remove('cinema-origin');squaresEl[to[0]][to[1]].classList.remove('cinema-target');},cleanupMs));
+    cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;if(pe&&!use3d)pe.style.visibility='';layer.innerHTML='';squaresEl[from[0]][from[1]].classList.remove('cinema-origin');squaresEl[to[0]][to[1]].classList.remove('cinema-target');},cleanupMs));
+    if (!serverCinematicActive) {
+      maybePlayMoveCutscene({ mover: mover || (pe && pe.dataset.code ? { color: pe.dataset.code[0], type: pe.dataset.code[1] } : null), captured: captured, notation: notation, status: state.status, turn: state.turn });
+    }
 
     // torre do roque
     var mv = notation;
-    if (mv.indexOf('O-O') >= 0) {
+    if (!use3d && mv.indexOf('O-O') >= 0) {
       var back = to[0];
       var rookTo = mv === 'O-O' || mv.indexOf('O-O-O') < 0 ? [back, 5] : [back, 3];
       var re = pieceEls[rookTo[0]][rookTo[1]];
@@ -514,7 +585,7 @@
       }
     }
     // pop na promoção
-    if (mv.indexOf('=') >= 0 && pe) { pe.classList.add('pop'); setTimeout(function () { pe.classList.remove('pop'); }, 300); }
+    if (!use3d && mv.indexOf('=') >= 0 && pe) { pe.classList.add('pop'); setTimeout(function () { pe.classList.remove('pop'); }, 300); }
   }
 
   // ================= INTERAÇÃO (clique + arrastar) =================
@@ -690,7 +761,7 @@
 
   function liveMs(color) {
     var base = clockBase[color];
-    if (clockBase.activeColor === color && clockBase.running) {
+    if (clockBase.activeColor === color && clockBase.running && !clockPaused) {
       return Math.max(0, base - (performance.now() - clockBase.at));
     }
     return base;
@@ -701,8 +772,8 @@
     renderClock(bottomClock, bottomColor);
     renderClock(topClock, topColor);
 
-    // beep de tempo baixo (só o meu relógio)
-    if (iAmPlayer() && clockBase.running && clockBase.activeColor === myColor && !clockBase.unlimited) {
+    // beep de tempo baixo (só o meu relógio) — pausado durante cenas
+    if (!clockPaused && iAmPlayer() && clockBase.running && clockBase.activeColor === myColor && !clockBase.unlimited) {
       var ms = liveMs(myColor);
       var sec = Math.ceil(ms / 1000);
       if (ms <= 30000 && ms > 10000 && !clockMoments.thirty) { clockMoments.thirty = true; showMoment('RELÓGIO', '30 SEGUNDOS', 'O tempo começa a apertar.', 'clock'); }
@@ -714,6 +785,108 @@
     requestAnimationFrame(tickClocks);
   }
 
+  var clockPaused = false;
+  var cutsceneState = { timer: null, returnFocus: null, fromServer: false, id: null };
+  function finishCutscene(notifyServer) {
+    if (cutsceneState.timer) { clearTimeout(cutsceneState.timer); cutsceneState.timer = null; }
+    var wasFromServer = cutsceneState.fromServer;
+    var cinematicId = cutsceneState.id;
+    cutsceneState.fromServer = false;
+    cutsceneState.id = null;
+    var scene = $('cutsceneScene');
+    if (scene && !scene.classList.contains('hidden')) scene.classList.add('hidden');
+    if (cutsceneState.returnFocus && typeof cutsceneState.returnFocus.focus === 'function') {
+      try { cutsceneState.returnFocus.focus(); } catch (e) {}
+    }
+    cutsceneState.returnFocus = null;
+    if (notifyServer && wasFromServer && serverCinematicActive && iAmPlayer()) {
+      serverCinematicActive = false;
+      post('/action', { clientId: clientId, action: 'cinematic-resume', cinematicId: cinematicId });
+    }
+  }
+  function playCutscene(spec, fromServer) {
+    var scene = $('cutsceneScene');
+    // Preferências locais não encurtam a pausa compartilhada do adversário.
+    // O servidor encerra a cena automaticamente no prazo caso ela esteja oculta.
+    if (!scene || !cinema.cutscenes) return;
+    finishCutscene(false);
+    cutsceneState.fromServer = Boolean(fromServer);
+    cutsceneState.id = fromServer ? spec.id : null;
+    cutsceneState.returnFocus = document.activeElement;
+    scene.className = 'cutscene-scene cutscene-' + (spec.variant || 'knight-leap');
+    scene.classList.toggle('cutscene-reduced', isReducedMotion());
+    scene.style.setProperty('--cutscene-accent', cinema.color);
+    scene.style.setProperty('--cutscene-intensity', String(cinema.intensity));
+    var cinematicScale = Math.max(.35, Math.min(2, Number(cinema.duration || 800) / 800));
+    scene.style.setProperty('--cutscene-duration', (cinematicScale * (spec.duration || 1400) / 1400) + 's');
+    $('cutsceneKicker').textContent = spec.kicker || 'DUELO TÁTICO';
+    $('cutsceneWord').textContent = spec.word || 'CLASH!';
+    $('cutsceneTitle').textContent = spec.title || 'Lance decisivo';
+    $('cutsceneCaption').textContent = spec.caption || '';
+    $('cutsceneSlash').textContent = spec.slash || '⚡';
+    var atk = $('cutsceneAttacker'), def = $('cutsceneDefender');
+    if (spec.attacker) { atk.src = 'pieces/' + spec.attacker + '.svg'; atk.classList.remove('hidden'); }
+    else { atk.classList.add('hidden'); }
+    if (spec.defender) { def.src = 'pieces/' + spec.defender + '.svg'; def.classList.remove('hidden'); }
+    else { def.classList.add('hidden'); }
+    $('cutsceneClockBadge').classList.toggle('hidden', clockBase.unlimited || !clockPaused);
+    var skipBtn = $('cutsceneSkip');
+    if (skipBtn) { skipBtn.disabled = !iAmPlayer(); if (iAmPlayer()) skipBtn.focus(); }
+    if (!fromServer) {
+      cutsceneState.timer = setTimeout(function () { finishCutscene(false); }, spec.duration || 1400);
+    }
+  }
+  function syncServerCinematic(cin) {
+    if (!cin || !cin.active) {
+      serverCinematicActive = false;
+      if (cutsceneState.fromServer) finishCutscene(false);
+      return;
+    }
+    serverCinematicActive = true;
+    var key = String(cin.id || cin.key || (cin.variant + ':' + state.history.length));
+    if (key === lastServerCinematicKey) return;
+    lastServerCinematicKey = key;
+    playCutscene({
+      variant: cin.variant || 'knight-leap',
+      kicker: cin.kicker || 'CENA SINCRONIZADA',
+      word: cin.word || 'CLASH!',
+      title: cin.title || 'Momento decisivo',
+      caption: cin.caption || 'Cronômetro pausado para os dois jogadores.',
+      attacker: cin.attacker || null,
+      defender: cin.defender || null,
+      slash: cin.slash || '⚡',
+      duration: cin.duration || 1500,
+      id: cin.id
+    }, true);
+  }
+  function maybePlayMoveCutscene(ctx) {
+    if (!cinema.cutscenes || isReducedMotion()) return;
+    if (state.history.length === lastCutsceneHistoryLen) return;
+    lastCutsceneHistoryLen = state.history.length;
+    var atk = ctx.mover, cap = ctx.captured;
+    if (!atk) return;
+    var atkCode = atk.color + atk.type;
+    var enemyKing = (atk.color === 'w' ? 'b' : 'w') + 'k';
+    if (ctx.status === 'checkmate') {
+      playCutscene({ variant: 'checkmate', kicker: 'GOLPE FINAL', word: 'XEQUE-MATE!', title: 'Vitória decisiva', caption: 'O Rei adversário não tem saída.', attacker: atkCode, defender: enemyKing, slash: '💥', duration: 1550 }, false);
+      return;
+    }
+    if (cap && atk.type === 'n' && cap.type === 'r') {
+      playCutscene({ variant: 'knight-rook', kicker: 'DUELO DE FLANCO', word: 'KRAK!', title: 'Cavalo vs Torre', caption: 'Salto em L derruba a Torre!', attacker: atkCode, defender: cap.color + cap.type, slash: '⚡', duration: 1450 }, false);
+      return;
+    }
+    if (cap && atk.type === 'q' && cap.type === 'b') {
+      playCutscene({ variant: 'queen-bishop', kicker: 'CORTE REAL', word: 'SHWII!', title: 'Dama vs Bispo', caption: 'A Dama atravessa a diagonal!', attacker: atkCode, defender: cap.color + cap.type, slash: '✦', duration: 1450 }, false);
+      return;
+    }
+    if (ctx.status === 'check') {
+      playCutscene({ variant: 'check', kicker: 'ALERTA REAL', word: 'XEQUE!', title: 'Rei sob ataque', caption: 'Defenda o Rei no próximo lance.', attacker: atkCode, defender: enemyKing, slash: '⚠', duration: 1250 }, false);
+      return;
+    }
+    if (cap && atk.type === 'n') {
+      playCutscene({ variant: 'knight-leap', kicker: 'SALTO EM L', word: 'WHOOSH!', title: 'Ataque de Cavalo', caption: 'Investida ágil sobre o tabuleiro.', attacker: atkCode, defender: cap.color + cap.type, slash: '⚡', duration: 1200 }, false);
+    }
+  }
   var clockMoments = { thirty: false, ten: false }, momentTimer = null;
   function resetClockMoments() {
     clockMoments.thirty = false; clockMoments.ten = false;
@@ -733,7 +906,8 @@
     var ms = liveMs(color);
     el.textContent = fmt(ms);
     el.className = 'clock';
-    if (clockBase.activeColor === color && clockBase.running) el.classList.add('active');
+    if (clockBase.activeColor === color && clockBase.running && !clockPaused) el.classList.add('active');
+    if (clockPaused) el.classList.add('paused');
     if (ms <= 10000) el.classList.add('low');
   }
 
@@ -1153,13 +1327,23 @@
   function wireUI() {
     var cinemaInputs = { color: $('cinemaColor'), duration: $('cinemaDuration'), intensity: $('cinemaIntensity'), particles: $('cinemaParticles') };
     var reduceMotionInput = $('cinemaReducedMotion');
+    var cutscenesInput = $('cinemaCutscenes');
     var allowedCinemaColors = ['#ffe02f', '#bd65ff', '#42e8ff', '#ff5b55'];
     cinema.color = allowedCinemaColors.indexOf(cinema.color) >= 0 ? cinema.color : '#ffe02f';
     cinema.duration = Math.max(400, Math.min(1400, Number(cinema.duration) || 800));
     cinema.intensity = Math.max(.4, Math.min(1.6, Number(cinema.intensity) || 1));
     cinema.particles = Math.max(0, Math.min(24, Math.round(Number(cinema.particles) || 0)));
     cinema.reducedMotion = Boolean(cinema.reducedMotion);
+    cinema.cutscenes = cinema.cutscenes !== false;
     reduceMotionInput.checked = cinema.reducedMotion;
+    if (cutscenesInput) {
+      cutscenesInput.checked = cinema.cutscenes;
+      cutscenesInput.addEventListener('change', function () {
+        cinema.cutscenes = cutscenesInput.checked;
+        if (!cinema.cutscenes) finishCutscene(false);
+        localStorage.setItem('chessCinemaSettings', JSON.stringify(cinema));
+      });
+    }
     document.body.classList.toggle('reduced-motion', cinema.reducedMotion);
     reduceMotionInput.addEventListener('change', function () {
       cinema.reducedMotion = reduceMotionInput.checked;
@@ -1220,8 +1404,16 @@
 
     $('soundBtn').addEventListener('click', function () {
       muted = !muted; localStorage.setItem('chessMuted', muted ? '1' : '0'); updateSoundBtn();
-      if (!muted) S.move();
+      if (!muted) { audio(); startMusic(); S.move(); }
     });
+    var mv = $('musicVolume'), sv = $('sfxVolume');
+    if (mv && sv) {
+      mv.value = Math.round(musicVolume * 100); sv.value = Math.round(sfxVolume * 100);
+      $('musicVolumeValue').textContent = mv.value + '%'; $('sfxVolumeValue').textContent = sv.value + '%';
+      mv.addEventListener('input', function(){ musicVolume = Number(mv.value)/100; localStorage.setItem('chessMusicVolume', musicVolume); $('musicVolumeValue').textContent=mv.value+'%'; audio(); startMusic(); });
+      sv.addEventListener('input', function(){ sfxVolume = Number(sv.value)/100; localStorage.setItem('chessSfxVolume', sfxVolume); $('sfxVolumeValue').textContent=sv.value+'%'; });
+      document.addEventListener('visibilitychange', function(){ if (!document.hidden && !muted && musicVolume) musicTick(); });
+    }
 
     // controle de tempo
     document.querySelectorAll('.tc-btn').forEach(function (b) {
@@ -1299,7 +1491,9 @@
   requestAnimationFrame(tickClocks);
   $('entryBtn').addEventListener('click', startGame);
   $('openingSkip').addEventListener('click', finishOpeningScene);
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') finishOpeningScene(); });
+  $('cutsceneSkip').addEventListener('click', function () { finishCutscene(true); });
+  $('cutsceneScene').addEventListener('click', function (e) { if (e.target === $('cutsceneScene')) finishCutscene(true); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { finishOpeningScene(); finishCutscene(true); } });
   $('nameInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startGame(); });
   if (location.hash.indexOf('auto') >= 0) { startGame(); $('entry').classList.add('hidden'); }
 })();

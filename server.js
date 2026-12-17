@@ -46,7 +46,10 @@ var game = {
   over: null,   // { result: 'w'|'b'|'draw', reason: string } (sobrepõe o status do motor)
   drawOffer: null, // cor que ofereceu empate
   coloredFor: -1,  // resetCount para o qual as cores já foram sorteadas
+  cinematic: null, // evento visual autoritativo; também pausa o relógio
+  cinematicSeq: 0,
 };
+var cinematicTimer = null;
 
 // Timers de carência: ao desconectar, a cor só é liberada após alguns segundos.
 // Isso evita a corrida em que um reload libera o slot e o outro jogador o "rouba",
@@ -108,7 +111,117 @@ function gameOngoing() {
   return s === 'playing' || s === 'check';
 }
 function clockRunning() {
-  return game.clock.started && !game.clock.unlimited && bothPresent() && gameOngoing();
+  return game.clock.started && !game.clock.unlimited && bothPresent() && gameOngoing() && !(game.cinematic && game.cinematic.active);
+}
+
+function resumeCinematic(id) {
+  if (!game.cinematic || !game.cinematic.active || (id != null && id !== game.cinematic.id)) return false;
+  if (cinematicTimer) clearTimeout(cinematicTimer);
+  cinematicTimer = null;
+  game.cinematic = null;
+  // Inicia a contagem exatamente ao encerrar a cena. O cronômetro já foi
+  // cobrado até o lance validado antes da cena começar.
+  if (game.clock.started) game.clock.lastTick = Date.now();
+  broadcastState();
+  return true;
+}
+
+function makeMoveCinematic(before, after, notation) {
+  var last = after.lastMove;
+  if (!last || !before || !before.board) return null;
+  var attacker = before.board[last.from[0]][last.from[1]];
+  if (!attacker) return null;
+  var captured = before.board[last.to[0]][last.to[1]];
+  if (!captured && attacker.type === 'p' && last.from[1] !== last.to[1]) {
+    captured = before.board[last.from[0]][last.to[1]]; // en passant
+  }
+  if (!captured) {
+    // Alguns poderes do Xadrez 2, como Salto Duplo, podem capturar numa casa
+    // intermediária; procura peças adversárias removidas no lance validado.
+    for (var r = 0; r < 8 && !captured; r++) for (var c = 0; c < 8 && !captured; c++) {
+      var former = before.board[r][c];
+      if (former && former.color !== attacker.color && !after.board[r][c]) captured = former;
+    }
+  }
+  var move = {
+    variant: 'capture', kicker: 'IMPACTO', word: 'KRAK!', title: 'Captura!',
+    caption: 'Uma peça deixa o tabuleiro.', attacker: attacker.color + attacker.type,
+    defender: captured ? captured.color + captured.type : null, slash: '✦', duration: 1400,
+  };
+  if (after.status === 'checkmate') {
+    move.variant = 'checkmate'; move.kicker = 'GOLPE FINAL'; move.word = 'XEQUE-MATE!';
+    move.title = 'Vitória decisiva'; move.caption = 'O Rei adversário não tem saída.';
+    move.defender = (attacker.color === 'w' ? 'bk' : 'wk'); move.slash = '💥'; move.duration = 1800;
+  } else if (after.status === 'stalemate') {
+    move.variant = 'stalemate'; move.kicker = 'FIM DE JOGO'; move.word = 'AFOGAMENTO!';
+    move.title = 'Empate por afogamento'; move.caption = 'Sem lances legais e sem xeque: ninguém vence.';
+    move.defender = null; move.slash = '＝'; move.duration = 1800;
+  } else if (after.status === 'draw') {
+    move.variant = 'draw'; move.kicker = 'FIM DE JOGO'; move.word = 'EMPATE!';
+    move.title = after.halfmove >= 100 ? 'Regra dos 50 lances' : 'Material insuficiente';
+    move.caption = after.halfmove >= 100 ? 'Cinquenta lances sem captura ou avanço de peão.' : 'Não há material suficiente para dar mate.';
+    move.defender = null; move.slash = '＝'; move.duration = 1800;
+  } else if (notation && notation.indexOf('=') >= 0) {
+    move.variant = 'promotion'; move.kicker = 'EVOLUÇÃO'; move.word = 'PROMOÇÃO!';
+    move.title = 'Uma nova força entra em campo'; move.caption = 'O peão alcança a última fileira.';
+    move.attacker = attacker.color + (after.board[last.to[0]][last.to[1]] || attacker).type;
+    move.defender = null; move.slash = '✦'; move.duration = 1650;
+  } else if (captured && attacker.type === 'n' && captured.type === 'r') {
+    move.variant = 'knight-rook'; move.kicker = 'DUELO DE FLANCO'; move.word = 'KRAK!';
+    move.title = 'Cavalo vs Torre'; move.caption = 'Um salto em L derruba a Torre!'; move.slash = '⚡';
+  } else if (captured && attacker.type === 'q' && captured.type === 'b') {
+    move.variant = 'queen-bishop'; move.kicker = 'CORTE REAL'; move.word = 'SHWII!';
+    move.title = 'Dama vs Bispo'; move.caption = 'A Dama atravessa a diagonal livre.'; move.slash = '✦';
+  } else if (after.status === 'check') {
+    move.variant = 'check'; move.kicker = 'ALERTA REAL'; move.word = 'CHECK!';
+    move.title = 'Rei sob ataque'; move.caption = 'Defenda o Rei no próximo lance.';
+    move.defender = (attacker.color === 'w' ? 'bk' : 'wk'); move.slash = '⚠'; move.duration = 1500;
+  } else if (!captured) {
+    return null;
+  }
+  return move;
+}
+
+function activateCinematic(move, now) {
+  if (cinematicTimer) clearTimeout(cinematicTimer);
+  cinematicTimer = null;
+  game.cinematic = move ? Object.assign(move, { active: true, id: ++game.cinematicSeq, startedAt: now, expiresAt: now + move.duration }) : null;
+  if (game.cinematic) {
+    var id = game.cinematic.id;
+    cinematicTimer = setTimeout(function () { resumeCinematic(id); }, game.cinematic.duration);
+  }
+}
+function beginCinematic(before, after, notation, now) {
+  activateCinematic(makeMoveCinematic(before, after, notation), now);
+}
+function endingCinematic(reason) {
+  var scene = {
+    variant: 'draw', kicker: 'FIM DE JOGO', word: 'EMPATE!',
+    title: 'Partida encerrada', caption: 'Uma trégua sobre o tabuleiro.',
+    attacker: null, defender: null, slash: '＝', duration: 1800,
+  };
+  if (reason === 'stalemate') {
+    scene.variant = 'stalemate'; scene.word = 'AFOGAMENTO!'; scene.title = 'Empate por afogamento';
+    scene.caption = 'Sem lances legais e sem xeque: ninguém vence.';
+  } else if (reason === 'resignation') {
+    scene.variant = 'checkmate'; scene.kicker = 'FIM DE JOGO'; scene.word = 'DESISTÊNCIA!';
+    scene.title = 'A batalha terminou'; scene.caption = 'A partida terminou por desistência.'; scene.slash = '🏳';
+  } else if (reason === 'timeout' || reason === 'timeout-insufficient') {
+    scene.variant = 'checkmate'; scene.kicker = 'TEMPO ESGOTADO'; scene.word = 'TIME OUT!';
+    scene.title = 'O relógio decidiu';
+    scene.caption = reason === 'timeout-insufficient' ? 'Sem material para mate: empate.' : 'A bandeira caiu antes do próximo lance.';
+    scene.slash = '⏱';
+  } else if (reason === 'fifty-move') {
+    scene.variant = 'draw'; scene.kicker = 'REGRA DOS 50 LANCES'; scene.word = 'EMPATE!';
+    scene.title = 'A posição não avançou'; scene.caption = 'Cinquenta lances sem captura ou avanço de peão.';
+  } else if (reason === 'insufficient-material') {
+    scene.variant = 'draw'; scene.kicker = 'MATERIAL INSUFICIENTE'; scene.word = 'EMPATE!';
+    scene.title = 'Sem forças para o mate'; scene.caption = 'O material restante não permite xeque-mate.';
+  } else if (reason === 'agreement') {
+    scene.kicker = 'TRÉGUA'; scene.word = 'EMPATE!'; scene.title = 'Empate por acordo';
+    scene.caption = 'Os dois lados aceitaram encerrar a partida.';
+  }
+  return scene;
 }
 
 // Tempo restante "ao vivo" de uma cor, descontando o que já passou
@@ -220,7 +333,9 @@ function snapshot() {
       initial: game.clock.initial,
       increment: game.clock.increment,
       unlimited: game.clock.unlimited,
+      paused: !!(game.cinematic && game.cinematic.active),
     },
+    cinematic: game.cinematic,
     over: res.over,
     result: res.result,     // 'w' | 'b' | 'draw' | null
     reason: res.reason,     // 'checkmate'|'timeout'|'resignation'|'agreement'|...
@@ -266,9 +381,11 @@ setInterval(function () {
     var winner = flagged === 'w' ? 'b' : 'w';
     if (insufficientToMate(winner)) {
       game.over = { result: 'draw', reason: 'timeout-insufficient' };
+      activateCinematic(endingCinematic('timeout-insufficient'), now);
       sysChat('Tempo esgotado — empate (material insuficiente para dar mate).');
     } else {
       game.over = { result: winner, reason: 'timeout' };
+      activateCinematic(endingCinematic('timeout'), now);
       sysChat((flagged === 'w' ? 'Brancas' : 'Pretas') + ' perderam por tempo.');
     }
     broadcastState();
@@ -390,12 +507,14 @@ function handleMove(req, res) {
     if (!data) return sendJSON(res, 400, { error: 'json inválido' });
     var color = colorOf(data.clientId);
     if (!gameOngoing()) return sendJSON(res, 409, { error: 'a partida terminou', snapshot: snapshot() });
+    if (game.cinematic && game.cinematic.active) return sendJSON(res, 409, { error: 'aguarde a cena terminar', snapshot: snapshot() });
     if (color !== game.state.turn) return sendJSON(res, 403, { error: 'não é a sua vez', snapshot: snapshot() });
 
     var now = Date.now();
     // Clássico: makeMove retorna null em lance ilegal.
     // Xadrez 2: makeMove retorna {error:'ilegal'|'mate-lock'|...} em falha.
-    var ns = engineFor().makeMove(game.state, data.from, data.to, data.promotion);
+    var before = game.state;
+    var ns = engineFor().makeMove(before, data.from, data.to, data.promotion);
     if (!ns || ns.error) {
       var msg = (ns && ns.error) ? ns.error : 'lance ilegal';
       return sendJSON(res, 400, { error: msg, snapshot: snapshot() });
@@ -410,6 +529,7 @@ function handleMove(req, res) {
     game.state = ns;
     ck.activeColor = ns.turn;
     ck.lastTick = now;
+    beginCinematic(before, ns, ns.history[ns.history.length - 1], now);
     game.drawOffer = null; // um lance recusa qualquer oferta de empate pendente
 
     // mensagens do sistema no fim de jogo por mate/afogamento
@@ -429,9 +549,11 @@ function handlePower(req, res) {
     if (game.mode !== 'x2') return sendJSON(res, 409, { error: 'poderes só existem no Xadrez 2', snapshot: snapshot() });
     var color = colorOf(data.clientId);
     if (!gameOngoing()) return sendJSON(res, 409, { error: 'a partida terminou', snapshot: snapshot() });
+    if (game.cinematic && game.cinematic.active) return sendJSON(res, 409, { error: 'aguarde a cena terminar', snapshot: snapshot() });
     if (color !== game.state.turn) return sendJSON(res, 403, { error: 'não é a sua vez', snapshot: snapshot() });
 
     var now = Date.now();
+    var before = game.state;
     var prevTurn = game.state.turn;
     var ns;
     try {
@@ -457,6 +579,7 @@ function handlePower(req, res) {
       ck.activeColor = ns.turn;
       ck.lastTick = now;
       game.drawOffer = null; // lance completo recusa qualquer oferta de empate
+      beginCinematic(before, ns, ns.history[ns.history.length - 1], now);
     }
 
     // Revelação do poder no chat (com a casa quando fizer sentido).
@@ -488,9 +611,17 @@ function handleAction(req, res) {
       if (!gameOngoing()) return sendJSON(res, 409, { error: 'partida já terminou' });
       var winner = color === 'w' ? 'b' : 'w';
       game.over = { result: winner, reason: 'resignation' };
+      activateCinematic(endingCinematic('resignation'), Date.now());
       sysChat((color === 'w' ? 'Brancas' : 'Pretas') + ' desistiram. ' + (winner === 'w' ? 'Brancas' : 'Pretas') + ' vencem.');
       broadcastState();
       return sendJSON(res, 200, { ok: true });
+    }
+
+    if (action === 'cinematic-resume') {
+      if (color !== 'w' && color !== 'b') return sendJSON(res, 403, { error: 'só jogadores podem encerrar a cena' });
+      if (!game.cinematic || !game.cinematic.active) return sendJSON(res, 200, { ok: true, resumed: false });
+      resumeCinematic(data.cinematicId);
+      return sendJSON(res, 200, { ok: true, resumed: true });
     }
 
     if (action === 'offer-draw') {
@@ -505,6 +636,7 @@ function handleAction(req, res) {
     if (action === 'accept-draw') {
       if (!game.drawOffer || game.drawOffer === color) return sendJSON(res, 409, { error: 'sem oferta para aceitar' });
       game.over = { result: 'draw', reason: 'agreement' };
+      activateCinematic(endingCinematic('agreement'), Date.now());
       game.drawOffer = null;
       sysChat('Empate por acordo.');
       broadcastState();
@@ -571,6 +703,9 @@ function resetGame(tc) {
   game.resetCount++;
   game.over = null;
   game.drawOffer = null;
+  if (cinematicTimer) clearTimeout(cinematicTimer);
+  cinematicTimer = null;
+  game.cinematic = null;
   game.clock = freshClock(tc);
   ensureColors();
   maybeStartClock(Date.now());
