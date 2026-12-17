@@ -193,7 +193,7 @@ import { GLTFLoader } from './vendor/GLTFLoader.js';
     const squares=Array.from(board.querySelectorAll('.square'));
     const old=new Map(groups),available=new Set(old.values()),next=new Map(),plans=[];
     let promoted=null,primary=null,primaryFrom=null,primaryTo=null,capturedRecord=null;
-    if(move&&move.from&&move.to){primaryFrom=squareAt(move.from[0],move.from[1]);primaryTo=squareAt(move.to[0],move.to[1]);primary=primaryFrom&&old.get(primaryFrom);if(primary){available.delete(primary);}const captureSquare=squareAt(move.from[0],move.to[1])&&move.from[1]!==move.to[1]&&primary&&primary.code[1]==='p'?squareAt(move.from[0],move.to[1]):primaryTo;const possibleCapture=captureSquare&&old.get(captureSquare);if(possibleCapture&&primary&&possibleCapture!==primary&&possibleCapture.code[0]!==primary.code[0]){capturedRecord=possibleCapture;available.delete(capturedRecord);}}
+    if(move&&move.from&&move.to){primaryFrom=squareAt(move.from[0],move.from[1]);primaryTo=squareAt(move.to[0],move.to[1]);primary=primaryFrom&&old.get(primaryFrom);if(primary){available.delete(primary);}const targetWasEmpty=primaryTo&&!old.has(primaryTo);const captureSquare=targetWasEmpty&&move.from[1]!==move.to[1]&&primary&&primary.code[1]==='p'?squareAt(move.from[0],move.to[1]):primaryTo;const possibleCapture=captureSquare&&old.get(captureSquare);if(possibleCapture&&primary&&possibleCapture!==primary&&possibleCapture.code[0]!==primary.code[0]){capturedRecord=possibleCapture;available.delete(capturedRecord);}}
     const castle=move&&move.notation&&move.notation.indexOf('O-O')>=0;
     let rookFrom=null,rookTo=null,rookRecord=null;
     if(castle){const row=move.to[0],kingSide=move.notation.indexOf('O-O-O')<0;rookFrom=squareAt(row,kingSide?7:0);rookTo=squareAt(row,kingSide?5:3);rookRecord=rookFrom&&old.get(rookFrom);if(rookRecord)available.delete(rookRecord);}
@@ -218,7 +218,10 @@ import { GLTFLoader } from './vendor/GLTFLoader.js';
     if(promotion&&primary){plans.push({record:primary,from:primaryFrom,to:primaryTo,lift:.32,remove:true,onDone:()=>popRecord(promoted,moveSequence)});}
     const planned=new Set(plans.map(p=>p.record));
     for(const [sq,record] of next){if(planned.has(record)||record===promoted)continue;placeAtSquare(record.group,sq);}
-    for(const record of available)scene.remove(record.group);
+    for(const record of available){
+      if(Number(move&&move.duration)>0) animateCaptured(record,Number(move.duration),moveSequence);
+      else scene.remove(record.group);
+    }
     groups.clear();for(const [sq,record] of next)groups.set(sq,record);
     lastSignature=currentSignature;
     const run=moveSequence,duration=move&&Number(move.duration)||0;
@@ -240,13 +243,13 @@ import { GLTFLoader } from './vendor/GLTFLoader.js';
     cameraFrame=requestAnimationFrame(step);
   }
   function transitionCamera(detail){
-    const enabled=detail&&detail.mode==='x2';
+    const enabled=detail&&detail.mode==='x2'&&detail.view!=='2d';
     canvas.style.display=enabled?'block':'none';
     document.body.classList.toggle('x2-3d-active',Boolean(enabled));
     wrap.classList.toggle('x2-board-frame',Boolean(enabled));
     if(!enabled){cancelMoves();lastSignature='';cameraView='';board.querySelectorAll('.piece-3d-hidden').forEach(img=>img.classList.remove('piece-3d-hidden'));wrap.classList.remove('opponent-view','overhead-view');return;}
     const player=detail&&detail.playerColor,turn=detail&&detail.turn;
-    const overhead=player==='w'||player==='b' ? player===turn : true;
+    const overhead=detail.view==='2d'||(player==='w'||player==='b' ? player===turn : true);
     const key=overhead?'overhead':'opponent-'+(player==='b'?'b':'w');if(key===cameraView)return;cameraView=key;canvas.dataset.cameraView=key;
     wrap.classList.toggle('opponent-view',!overhead);wrap.classList.toggle('overhead-view',overhead);
     const reduceMotion=document.body.classList.contains('reduced-motion')||window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -256,10 +259,10 @@ import { GLTFLoader } from './vendor/GLTFLoader.js';
   new MutationObserver(queueSync).observe(board,{childList:true,subtree:true});
   new ResizeObserver(resize).observe(board); window.addEventListener('resize',resize); window.addEventListener('orientationchange',resize); resize();
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)rebuild();});
-  window.addEventListener('chess3d-refresh',rebuild);
+  window.addEventListener('chess3d-refresh',()=>{alignModels();rebuild();renderer.render(scene,camera);});
   window.addEventListener('chess3d-move',e=>{pendingMove=e.detail;});
   window.addEventListener('chess-camera-turn',e=>transitionCamera(e.detail));
-  transitionCamera({playerColor:document.body.dataset.mycolor||'spectator',turn:document.body.dataset.turn,mode:document.body.dataset.mode||'classic'});
+  transitionCamera({playerColor:document.body.dataset.mycolor||'spectator',turn:document.body.dataset.turn,mode:document.body.dataset.mode||'classic',view:localStorage.getItem('chess2View')||'2d'});
   [['bishop','b'],['king','k'],['knight','n'],['pawn','p'],['queen','q'],['rook','r']].forEach(([name,code])=>['blue','orange'].forEach(color=>{
     loader.load('./models/chess/'+name+'-'+color+'.glb',gltf=>{remapVertexColors(gltf.scene,color==='orange');modelCache[code+'-'+color]=gltf.scene;canvas.dataset.modelsLoaded=String(Number(canvas.dataset.modelsLoaded||0)+1);syncPieces(code+'-'+color);},undefined,()=>{});
   }));

@@ -76,6 +76,12 @@
   var powerPanelEl = $('powerPanel');
   var topEnergy = $('topEnergy'), bottomEnergy = $('bottomEnergy');
   var modeClassicBtn = $('modeClassic'), modeX2Btn = $('modeX2');
+  var x2View = localStorage.getItem('chess2View') === '3d' ? '3d' : '2d';
+  var renderer3dLoad = null;
+  function request3dRenderer() {
+    if (!renderer3dLoad) renderer3dLoad = import('./3d-pieces.js?v=3d-11').catch(function () { renderer3dLoad = null; });
+    return renderer3dLoad;
+  }
 
   var squaresEl = []; // squaresEl[r][c]
   var pieceEls = [];  // pieceEls[r][c] elemento da peça atual
@@ -221,7 +227,6 @@
     var changed = color !== myColor;
     myColor = color;
     document.body.dataset.mycolor = color; // sinal p/ depuração e testes
-    window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: state.turn, mode: mode } }));
     if (changed) { selected = null; targets = []; premove = null; }
     // Suas peças sempre embaixo (como no chess.com); espectador mantém a vista atual
     var newOrient = color === 'w' ? 'w' : color === 'b' ? 'b' : orientation;
@@ -232,6 +237,8 @@
     renderBoard(false);
     renderSidebar();
     renderPowerPanel();
+    window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: state.turn, mode: mode, view: x2View } }));
+    window.dispatchEvent(new Event('chess3d-refresh'));
     maybeRejoin();
   }
 
@@ -275,7 +282,6 @@
     document.body.dataset.mode = mode;
     document.body.dataset.turn = snap.turn;
     x2 = (mode === 'x2' && snap.x2) ? snap.x2 : null;
-    window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: snap.turn, mode: mode } }));
     var powerLog = x2 && x2.powerLog || [];
     if (powerLog.length < seenPowerLogCount) seenPowerLogCount = 0;
     if (powerLog.length > seenPowerLogCount && cinema.cutscenes) showPowerCard(powerLog[powerLog.length - 1]);
@@ -285,6 +291,9 @@
       modeClassicBtn.classList.toggle('active', mode === 'classic');
       modeX2Btn.classList.toggle('active', mode === 'x2');
     }
+    var viewChoice = $('x2ViewChoice');
+    if (viewChoice) viewChoice.hidden = mode !== 'x2';
+    if (mode === 'x2' && x2View === '3d') request3dRenderer();
 
     // relógio — tolera snapshot de servidor antigo (sem campo clock),
     // senão um TypeError aqui mataria premove, lista de lances e tudo mais
@@ -334,6 +343,8 @@
     if (boardChanged || priorStatus !== state.status || priorMode !== mode || x2BoardChanged || isReset) {
       renderBoard(grew && !isReset);
     }
+    window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: snap.turn, mode: mode, view: x2View } }));
+    window.dispatchEvent(new Event('chess3d-refresh'));
     if (grew && !isReset) playMoveSound(state.history[state.history.length - 1]);
     prevHistoryLen = state.history.length;
 
@@ -451,6 +462,7 @@
           var oldMark = sq.querySelector('.piece-id'); if (oldMark) oldMark.remove();
           if (code) {
             var pe = pieceImg(code, 'piece ' + p.color);
+            if (p.id != null) pe.dataset.pieceId = String(p.id);
             sq.appendChild(pe);
             var marks = { k: 'Rei', q: 'Dama', r: 'Torre', b: 'Bispo', n: 'Cavalo', p: 'Peão' };
             var mark = document.createElement('span'); mark.className = 'piece-id'; mark.textContent = marks[p.type]; mark.setAttribute('aria-hidden', 'true'); sq.appendChild(mark);
@@ -459,6 +471,7 @@
             pieceEls[r][c] = null;
           }
         }
+        if (pieceEls[r][c] && p && p.id != null) pieceEls[r][c].dataset.pieceId = String(p.id);
 
         // dots de lance legal / premove
         var dot = sq.querySelector('.dot'); if (dot) dot.remove();
@@ -1371,6 +1384,17 @@
     // modo de jogo (Clássico / ⚡ Xadrez 2)
     $('modeClassic').addEventListener('click', function () { setMode('classic'); });
     $('modeX2').addEventListener('click', function () { setMode('x2'); });
+    function chooseX2View(value) {
+      x2View = value;
+      localStorage.setItem('chess2View', value);
+      $('view2d').classList.toggle('active', value === '2d');
+      $('view3d').classList.toggle('active', value === '3d');
+      if (mode === 'x2' && value === '3d') request3dRenderer();
+      window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: state.turn, mode: mode, view: value } }));
+    }
+    $('view2d').addEventListener('click', function () { chooseX2View('2d'); });
+    $('view3d').addEventListener('click', function () { chooseX2View('3d'); });
+    chooseX2View(x2View);
 
     // clique fora do tabuleiro/painel cancela a mira de poder
     document.addEventListener('pointerdown', function (e) {
@@ -1384,6 +1408,7 @@
       clearCinema();
       orientation = orientation === 'w' ? 'b' : 'w';
       placeSquares(); renderBoard(false); renderPlayerBars();
+      window.dispatchEvent(new Event('chess3d-refresh'));
       showMoment('PERSPECTIVA', 'GIRO!', 'O tabuleiro muda de lado.', 'flip');
     });
     $('resetBtn').addEventListener('click', function () {
