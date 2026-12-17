@@ -79,8 +79,8 @@
 
   var squaresEl = []; // squaresEl[r][c]
   var pieceEls = [];  // pieceEls[r][c] elemento da peça atual
-  var cinemaTimers = [], cinemaRun = 0;
-  var cinema = { duration: 800, intensity: 1, particles: 10, color: '#ffe02f' };
+  var cinemaTimers = [], cinemaRun = 0, lastCutsceneHistoryLen = -1, lastServerCinematicKey = null, serverCinematicActive = false;
+  var cinema = { duration: 800, intensity: 1, particles: 10, color: '#ffe02f', reducedMotion: false, cutscenes: true };
   try { cinema = Object.assign(cinema, JSON.parse(localStorage.getItem('chessCinemaSettings') || '{}')); } catch (e) {}
 
   function clearCinema() {
@@ -259,6 +259,9 @@
     // senão um TypeError aqui mataria premove, lista de lances e tudo mais
     var ck = snap.clock || { w: 0, b: 0, activeColor: 'w', running: false, initial: 0, increment: 0, unlimited: true };
     if ((priorHistoryLength > (snap.history || []).length) || (tc.initial != null && ck.initial !== tc.initial)) resetClockMoments();
+    var cin = snap.cinematic || null;
+    clockPaused = Boolean(ck.paused || (cin && cin.active));
+    serverCinematicActive = Boolean(cin && cin.active);
     clockBase = {
       w: ck.w, b: ck.b, activeColor: ck.activeColor,
       running: ck.running, unlimited: ck.unlimited, at: performance.now(),
@@ -275,6 +278,10 @@
     var isReset = snap.resetCount !== lastResetCount;
     if (isReset) {
       clearCinema();
+      finishCutscene(false);
+      lastCutsceneHistoryLen = state.history.length;
+      lastServerCinematicKey = null;
+      serverCinematicActive = false;
       lastResetCount = snap.resetCount;
       selected = null; targets = []; premove = null;
       powerAim = null;
@@ -303,6 +310,7 @@
     renderPowerPanel();
     renderDrawBanner(snap);
     renderEndOverlay();
+    syncServerCinematic(cin);
     maybeRejoin(); // servidor pode ter reiniciado e nossa vaga estar livre
 
     // Executa pre-move se agora for a minha vez
@@ -484,7 +492,32 @@
     var isSpecial = Boolean(captured) || notation.indexOf('=') >= 0 || state.status === 'check' || state.status === 'checkmate';
     var moveMs = captured ? Math.round(duration * .4) : Math.min(duration, 260);
     var cleanupMs = isSpecial ? duration : Math.min(duration, moveMs + 40);
-    requestAnimationFrame(function(){ if(run !== cinemaRun)return; if(mover&&mover.type==='n'&&!reduced&&sprite.animate){sprite.animate([{transform:'translate(0,0)'},{transform:'translate('+Math.round(dx*.5)+'px,'+Math.round(dy*.5-24)+'px) scale(1.12)'},{transform:'translate('+dx+'px,'+dy+'px)'}],{duration:moveMs,easing:'cubic-bezier(.2,.7,.3,1)',fill:'forwards'});}else{sprite.style.transition='transform '+moveMs+'ms cubic-bezier(.2,.7,.3,1)';sprite.style.transform='translate('+dx+'px,'+dy+'px)';} });
+    requestAnimationFrame(function(){
+      if(run !== cinemaRun)return;
+      if(mover&&mover.type==='n'&&!reduced&&sprite.animate){
+        var legX = Math.abs(dx) > Math.abs(dy) ? dx : 0;
+        var legY = Math.abs(dx) > Math.abs(dy) ? 0 : dy;
+        sprite.animate([
+          {transform:'translate(0,0) scale(1) rotate(0deg)'},
+          {transform:'translate('+Math.round(legX*.55)+'px,'+Math.round(legY*.55-18)+'px) scale(1.18) rotate(-8deg)'},
+          {transform:'translate('+Math.round(dx*.78)+'px,'+Math.round(dy*.78-26)+'px) scale(1.24) rotate(6deg)'},
+          {transform:'translate('+dx+'px,'+dy+'px) scale(1) rotate(0deg)'}
+        ],{duration:Math.max(moveMs,260),easing:'cubic-bezier(.22,.85,.28,1.08)',fill:'forwards'});
+        cinemaTimers.push(setTimeout(function(){
+          if(run!==cinemaRun)return;
+          var ring=document.createElement('div');
+          ring.className='cinema-landing-ring';
+          ring.style.left=(b.x-boardRect.left)+'px';
+          ring.style.top=(b.y-boardRect.top)+'px';
+          ring.style.width=Math.round(startBox.width*.9)+'px';
+          ring.style.height=Math.round(startBox.height*.9)+'px';
+          layer.appendChild(ring);
+        },Math.max(moveMs,260)-50));
+      }else{
+        sprite.style.transition='transform '+moveMs+'ms cubic-bezier(.2,.7,.3,1)';
+        sprite.style.transform='translate('+dx+'px,'+dy+'px)';
+      }
+    });
     function burst(x,y,color){
       var n=reduced?3:Math.min(24,Math.round(cinema.particles*cinema.intensity));
       for(var i=0;i<n;i++){var dot=document.createElement('i');dot.className='cinema-particle';dot.style.left=(x-boardRect.left)+'px';dot.style.top=(y-boardRect.top)+'px';dot.style.setProperty('--angle',(i*137.5)+'deg');dot.style.setProperty('--particle-color',color);layer.appendChild(dot);}
@@ -494,6 +527,9 @@
     if(notation.indexOf('=')>=0){var pc=squareCenter(to[0],to[1]);burst(pc.x,pc.y,cinema.color);word('PROMOÇÃO!','promotion',pc.x,pc.y);}
     if(state.status==='check'||state.status==='checkmate'){var king=ChessEngine.findKing(state.board,state.turn);if(king){var kp=squareCenter(king[0],king[1]);word(state.status==='checkmate'?'CHECKMATE!':'CHECK!','check',kp.x,kp.y);}}
     cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;if(pe)pe.style.visibility='';layer.innerHTML='';squaresEl[from[0]][from[1]].classList.remove('cinema-origin');squaresEl[to[0]][to[1]].classList.remove('cinema-target');},cleanupMs));
+    if (!serverCinematicActive) {
+      maybePlayMoveCutscene({ mover: mover || (pe && pe.dataset.code ? { color: pe.dataset.code[0], type: pe.dataset.code[1] } : null), captured: captured, notation: notation, status: state.status, turn: state.turn });
+    }
 
     // torre do roque
     var mv = notation;
@@ -690,7 +726,7 @@
 
   function liveMs(color) {
     var base = clockBase[color];
-    if (clockBase.activeColor === color && clockBase.running) {
+    if (clockBase.activeColor === color && clockBase.running && !clockPaused) {
       return Math.max(0, base - (performance.now() - clockBase.at));
     }
     return base;
@@ -701,8 +737,8 @@
     renderClock(bottomClock, bottomColor);
     renderClock(topClock, topColor);
 
-    // beep de tempo baixo (só o meu relógio)
-    if (iAmPlayer() && clockBase.running && clockBase.activeColor === myColor && !clockBase.unlimited) {
+    // beep de tempo baixo (só o meu relógio) — pausado durante cenas
+    if (!clockPaused && iAmPlayer() && clockBase.running && clockBase.activeColor === myColor && !clockBase.unlimited) {
       var ms = liveMs(myColor);
       var sec = Math.ceil(ms / 1000);
       if (ms <= 30000 && ms > 10000 && !clockMoments.thirty) { clockMoments.thirty = true; showMoment('RELÓGIO', '30 SEGUNDOS', 'O tempo começa a apertar.', 'clock'); }
@@ -714,6 +750,108 @@
     requestAnimationFrame(tickClocks);
   }
 
+  var clockPaused = false;
+  var cutsceneState = { timer: null, returnFocus: null, fromServer: false, id: null };
+  function finishCutscene(notifyServer) {
+    if (cutsceneState.timer) { clearTimeout(cutsceneState.timer); cutsceneState.timer = null; }
+    var wasFromServer = cutsceneState.fromServer;
+    var cinematicId = cutsceneState.id;
+    cutsceneState.fromServer = false;
+    cutsceneState.id = null;
+    var scene = $('cutsceneScene');
+    if (scene && !scene.classList.contains('hidden')) scene.classList.add('hidden');
+    if (cutsceneState.returnFocus && typeof cutsceneState.returnFocus.focus === 'function') {
+      try { cutsceneState.returnFocus.focus(); } catch (e) {}
+    }
+    cutsceneState.returnFocus = null;
+    if (notifyServer && wasFromServer && serverCinematicActive && iAmPlayer()) {
+      serverCinematicActive = false;
+      post('/action', { clientId: clientId, action: 'cinematic-resume', cinematicId: cinematicId });
+    }
+  }
+  function playCutscene(spec, fromServer) {
+    var scene = $('cutsceneScene');
+    // Preferências locais não encurtam a pausa compartilhada do adversário.
+    // O servidor encerra a cena automaticamente no prazo caso ela esteja oculta.
+    if (!scene || !cinema.cutscenes) return;
+    finishCutscene(false);
+    cutsceneState.fromServer = Boolean(fromServer);
+    cutsceneState.id = fromServer ? spec.id : null;
+    cutsceneState.returnFocus = document.activeElement;
+    scene.className = 'cutscene-scene cutscene-' + (spec.variant || 'knight-leap');
+    scene.classList.toggle('cutscene-reduced', isReducedMotion());
+    scene.style.setProperty('--cutscene-accent', cinema.color);
+    scene.style.setProperty('--cutscene-intensity', String(cinema.intensity));
+    var cinematicScale = Math.max(.35, Math.min(2, Number(cinema.duration || 800) / 800));
+    scene.style.setProperty('--cutscene-duration', (cinematicScale * (spec.duration || 1400) / 1400) + 's');
+    $('cutsceneKicker').textContent = spec.kicker || 'DUELO TÁTICO';
+    $('cutsceneWord').textContent = spec.word || 'CLASH!';
+    $('cutsceneTitle').textContent = spec.title || 'Lance decisivo';
+    $('cutsceneCaption').textContent = spec.caption || '';
+    $('cutsceneSlash').textContent = spec.slash || '⚡';
+    var atk = $('cutsceneAttacker'), def = $('cutsceneDefender');
+    if (spec.attacker) { atk.src = 'pieces/' + spec.attacker + '.svg'; atk.classList.remove('hidden'); }
+    else { atk.classList.add('hidden'); }
+    if (spec.defender) { def.src = 'pieces/' + spec.defender + '.svg'; def.classList.remove('hidden'); }
+    else { def.classList.add('hidden'); }
+    $('cutsceneClockBadge').classList.toggle('hidden', clockBase.unlimited || !clockPaused);
+    var skipBtn = $('cutsceneSkip');
+    if (skipBtn) { skipBtn.disabled = !iAmPlayer(); if (iAmPlayer()) skipBtn.focus(); }
+    if (!fromServer) {
+      cutsceneState.timer = setTimeout(function () { finishCutscene(false); }, spec.duration || 1400);
+    }
+  }
+  function syncServerCinematic(cin) {
+    if (!cin || !cin.active) {
+      serverCinematicActive = false;
+      if (cutsceneState.fromServer) finishCutscene(false);
+      return;
+    }
+    serverCinematicActive = true;
+    var key = String(cin.id || cin.key || (cin.variant + ':' + state.history.length));
+    if (key === lastServerCinematicKey) return;
+    lastServerCinematicKey = key;
+    playCutscene({
+      variant: cin.variant || 'knight-leap',
+      kicker: cin.kicker || 'CENA SINCRONIZADA',
+      word: cin.word || 'CLASH!',
+      title: cin.title || 'Momento decisivo',
+      caption: cin.caption || 'Cronômetro pausado para os dois jogadores.',
+      attacker: cin.attacker || null,
+      defender: cin.defender || null,
+      slash: cin.slash || '⚡',
+      duration: cin.duration || 1500,
+      id: cin.id
+    }, true);
+  }
+  function maybePlayMoveCutscene(ctx) {
+    if (!cinema.cutscenes || isReducedMotion()) return;
+    if (state.history.length === lastCutsceneHistoryLen) return;
+    lastCutsceneHistoryLen = state.history.length;
+    var atk = ctx.mover, cap = ctx.captured;
+    if (!atk) return;
+    var atkCode = atk.color + atk.type;
+    var enemyKing = (atk.color === 'w' ? 'b' : 'w') + 'k';
+    if (ctx.status === 'checkmate') {
+      playCutscene({ variant: 'checkmate', kicker: 'GOLPE FINAL', word: 'XEQUE-MATE!', title: 'Vitória decisiva', caption: 'O Rei adversário não tem saída.', attacker: atkCode, defender: enemyKing, slash: '💥', duration: 1550 }, false);
+      return;
+    }
+    if (cap && atk.type === 'n' && cap.type === 'r') {
+      playCutscene({ variant: 'knight-rook', kicker: 'DUELO DE FLANCO', word: 'KRAK!', title: 'Cavalo vs Torre', caption: 'Salto em L derruba a Torre!', attacker: atkCode, defender: cap.color + cap.type, slash: '⚡', duration: 1450 }, false);
+      return;
+    }
+    if (cap && atk.type === 'q' && cap.type === 'b') {
+      playCutscene({ variant: 'queen-bishop', kicker: 'CORTE REAL', word: 'SHWII!', title: 'Dama vs Bispo', caption: 'A Dama atravessa a diagonal!', attacker: atkCode, defender: cap.color + cap.type, slash: '✦', duration: 1450 }, false);
+      return;
+    }
+    if (ctx.status === 'check') {
+      playCutscene({ variant: 'check', kicker: 'ALERTA REAL', word: 'XEQUE!', title: 'Rei sob ataque', caption: 'Defenda o Rei no próximo lance.', attacker: atkCode, defender: enemyKing, slash: '⚠', duration: 1250 }, false);
+      return;
+    }
+    if (cap && atk.type === 'n') {
+      playCutscene({ variant: 'knight-leap', kicker: 'SALTO EM L', word: 'WHOOSH!', title: 'Ataque de Cavalo', caption: 'Investida ágil sobre o tabuleiro.', attacker: atkCode, defender: cap.color + cap.type, slash: '⚡', duration: 1200 }, false);
+    }
+  }
   var clockMoments = { thirty: false, ten: false }, momentTimer = null;
   function resetClockMoments() {
     clockMoments.thirty = false; clockMoments.ten = false;
@@ -733,7 +871,8 @@
     var ms = liveMs(color);
     el.textContent = fmt(ms);
     el.className = 'clock';
-    if (clockBase.activeColor === color && clockBase.running) el.classList.add('active');
+    if (clockBase.activeColor === color && clockBase.running && !clockPaused) el.classList.add('active');
+    if (clockPaused) el.classList.add('paused');
     if (ms <= 10000) el.classList.add('low');
   }
 
@@ -1153,13 +1292,23 @@
   function wireUI() {
     var cinemaInputs = { color: $('cinemaColor'), duration: $('cinemaDuration'), intensity: $('cinemaIntensity'), particles: $('cinemaParticles') };
     var reduceMotionInput = $('cinemaReducedMotion');
+    var cutscenesInput = $('cinemaCutscenes');
     var allowedCinemaColors = ['#ffe02f', '#bd65ff', '#42e8ff', '#ff5b55'];
     cinema.color = allowedCinemaColors.indexOf(cinema.color) >= 0 ? cinema.color : '#ffe02f';
     cinema.duration = Math.max(400, Math.min(1400, Number(cinema.duration) || 800));
     cinema.intensity = Math.max(.4, Math.min(1.6, Number(cinema.intensity) || 1));
     cinema.particles = Math.max(0, Math.min(24, Math.round(Number(cinema.particles) || 0)));
     cinema.reducedMotion = Boolean(cinema.reducedMotion);
+    cinema.cutscenes = cinema.cutscenes !== false;
     reduceMotionInput.checked = cinema.reducedMotion;
+    if (cutscenesInput) {
+      cutscenesInput.checked = cinema.cutscenes;
+      cutscenesInput.addEventListener('change', function () {
+        cinema.cutscenes = cutscenesInput.checked;
+        if (!cinema.cutscenes) finishCutscene(false);
+        localStorage.setItem('chessCinemaSettings', JSON.stringify(cinema));
+      });
+    }
     document.body.classList.toggle('reduced-motion', cinema.reducedMotion);
     reduceMotionInput.addEventListener('change', function () {
       cinema.reducedMotion = reduceMotionInput.checked;
@@ -1299,7 +1448,9 @@
   requestAnimationFrame(tickClocks);
   $('entryBtn').addEventListener('click', startGame);
   $('openingSkip').addEventListener('click', finishOpeningScene);
-  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') finishOpeningScene(); });
+  $('cutsceneSkip').addEventListener('click', function () { finishCutscene(true); });
+  $('cutsceneScene').addEventListener('click', function (e) { if (e.target === $('cutsceneScene')) finishCutscene(true); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { finishOpeningScene(); finishCutscene(true); } });
   $('nameInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') startGame(); });
   if (location.hash.indexOf('auto') >= 0) { startGame(); $('entry').classList.add('hidden'); }
 })();

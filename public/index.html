@@ -40,6 +40,25 @@
       <strong id="momentWord">CLASH!</strong><span id="momentCaption">O jogo continua.</span>
     </div>
   </div>
+  <section id="cutsceneScene" class="cutscene-scene hidden" role="dialog" aria-modal="false" aria-labelledby="cutsceneTitle" aria-describedby="cutsceneCaption">
+    <div class="cutscene-halftone" aria-hidden="true"></div>
+    <div class="cutscene-rays" aria-hidden="true"></div>
+    <div class="cutscene-panel">
+      <span id="cutsceneKicker" class="cutscene-kicker">DUELO TÁTICO</span>
+      <div class="cutscene-stage" aria-hidden="true">
+        <img id="cutsceneAttacker" class="cutscene-piece cutscene-attacker" src="" alt="">
+        <div id="cutsceneSlash" class="cutscene-slash">⚡</div>
+        <img id="cutsceneDefender" class="cutscene-piece cutscene-defender" src="" alt="">
+      </div>
+      <strong id="cutsceneWord" class="cutscene-word">KRAK!</strong>
+      <h2 id="cutsceneTitle" class="cutscene-title">Cavalo vs Torre</h2>
+      <p id="cutsceneCaption" class="cutscene-caption">Impacto direto no flanco.</p>
+      <div class="cutscene-footer">
+        <span id="cutsceneClockBadge" class="cutscene-clock-badge">⏸ Cronômetro pausado</span>
+        <button id="cutsceneSkip" class="btn cutscene-skip" type="button">Pular cena <span aria-hidden="true">(Esc)</span></button>
+      </div>
+    </div>
+  </section>
 
   <div class="app">
     <header>
@@ -132,6 +151,7 @@
 
         <details class="card cinema-settings" id="cinemaSettings">
           <summary class="label">Efeitos cinematográficos</summary>
+          <label class="motion-toggle" for="cinemaCutscenes"><span>Cutscenes mangá</span><input id="cinemaCutscenes" type="checkbox" checked></label>
           <label class="motion-toggle" for="cinemaReducedMotion"><span>Reduzir movimento</span><input id="cinemaReducedMotion" type="checkbox"></label>
           <label for="cinemaColor">Cor do impacto</label>
           <select id="cinemaColor" class="cinema-control">
