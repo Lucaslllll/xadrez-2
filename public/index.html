@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>♟ Xadrez LAN</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♟</text></svg>">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=3d-4">
 </head>
 <body>
   <canvas id="confetti"></canvas>
@@ -40,6 +40,7 @@
       <strong id="momentWord">CLASH!</strong><span id="momentCaption">O jogo continua.</span>
     </div>
   </div>
+  <div id="powerSplash" class="power-splash hidden" aria-live="polite" aria-atomic="true"><b>⚡ PODER REVELADO</b><strong></strong><span></span></div>
   <section id="cutsceneScene" class="cutscene-scene hidden" role="dialog" aria-modal="false" aria-labelledby="cutsceneTitle" aria-describedby="cutsceneCaption">
     <div class="cutscene-halftone" aria-hidden="true"></div>
     <div class="cutscene-rays" aria-hidden="true"></div>
@@ -151,6 +152,10 @@
 
         <details class="card cinema-settings" id="cinemaSettings">
           <summary class="label">Efeitos cinematográficos</summary>
+          <label for="musicVolume">Música <output id="musicVolumeValue">20%</output></label>
+          <input id="musicVolume" class="cinema-control" type="range" min="0" max="40" step="1" value="20">
+          <label for="sfxVolume">Efeitos sonoros <output id="sfxVolumeValue">70%</output></label>
+          <input id="sfxVolume" class="cinema-control" type="range" min="0" max="100" step="1" value="70">
           <label class="motion-toggle" for="cinemaCutscenes"><span>Cutscenes mangá</span><input id="cinemaCutscenes" type="checkbox" checked></label>
           <label class="motion-toggle" for="cinemaReducedMotion"><span>Reduzir movimento</span><input id="cinemaReducedMotion" type="checkbox"></label>
           <label for="cinemaColor">Cor do impacto</label>
@@ -229,6 +234,7 @@
 
   <script src="chess.js"></script>
   <script src="chess2.js"></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=3d-9"></script>
+  <script type="module" src="3d-pieces.js?v=3d-9"></script>
 </body>
 </html>
