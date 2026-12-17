@@ -264,6 +264,10 @@ header h1 { font-size: 1.5rem; font-weight: 700; }
 
 /* ---------- Tabuleiro ---------- */
 .board-wrap { position: relative; }
+.x2-view-choice { margin-top:10px; padding-top:9px; border-top:1px solid #ffffff1c; }
+.x2-view-choice[hidden] { display:none; }
+.x2-view-choice > span { display:block; margin-bottom:6px; color:var(--muted,#9ca3af); font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.06em; }
+.x2-view-choice .mode-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
 .board-wrap.x2-board-frame { isolation:isolate; border-radius:12px; padding:10px 10px 19px; background:linear-gradient(145deg,#77716a 0%,#3b3b3a 15%,#17191d 55%,#090a0c 100%); border:1px solid #c8b897; box-shadow:0 7px 0 #08090b,0 12px 0 #202125,0 24px 38px #000b,inset 0 1px 0 #ffffffaa,inset 0 -5px 7px #000c; }
 body[data-mode="x2"] .board-wrap.x2-board-frame::before { content:""; position:absolute; inset:4px; border:1px solid #ffffff3d; border-radius:8px; pointer-events:none; z-index:1; box-shadow:inset 0 0 16px #fff1; }
 body[data-mode="x2"] .board-wrap.x2-board-frame::after { content:""; position:absolute; left:15%;right:15%;bottom:-22px;height:26px;z-index:-1;pointer-events:none; background:linear-gradient(#34363b,#101114); border:1px solid #ffffff28; border-radius:0 0 10px 10px; transform:perspective(140px) rotateX(-12deg); box-shadow:0 18px 24px #0009; }
@@ -279,7 +283,9 @@ body[data-mode="x2"] .board-wrap.x2-board-frame { border-color:#bd8bff; backgrou
   user-select: none; touch-action: none;
 }
 body[data-mode="x2"] .board-wrap.opponent-view { perspective:1050px; }
-body[data-mode="x2"] .board-wrap.opponent-view .board { transform:perspective(1450px) rotateX(23deg) scale(.94) translateY(-1px); filter:drop-shadow(0 24px 22px #000b) saturate(1.04); }
+/* A câmera 3D já inclina as peças; manter o tabuleiro DOM plano evita que
+   a perspectiva CSS desloque casas em relação ao canvas WebGL. */
+body[data-mode="x2"] .board-wrap.opponent-view .board { transform:none; filter:drop-shadow(0 24px 22px #000b) saturate(1.04); }
 body[data-mode="x2"] .board-wrap.overhead-view .board { transform:none; }
 .piece-id { display:none; }
 body[data-mode="x2"] .board-wrap.overhead-view .piece-id { display:grid; position:absolute; z-index:6; left:50%; top:50%; padding:5px 9px; place-items:center; border-radius:999px; font-size:clamp(11px,1.2vw,14px); font-weight:1000; line-height:1; white-space:nowrap; color:#fff; background:#171923ed; border:1px solid #f5d58b; box-shadow:0 2px 8px #000b,0 0 12px #bd8bff88; pointer-events:none; opacity:0; visibility:hidden; transform:translate(-50%,-50%) scale(.88); transition:opacity .12s ease,transform .12s ease,visibility 0s linear .3s; }
