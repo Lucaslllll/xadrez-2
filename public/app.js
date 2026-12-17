@@ -81,6 +81,17 @@
   var pieceEls = [];  // pieceEls[r][c] elemento da peça atual
   var cinemaTimers = [], cinemaRun = 0, lastCutsceneHistoryLen = -1, lastServerCinematicKey = null, serverCinematicActive = false;
   var cinema = { duration: 800, intensity: 1, particles: 10, color: '#ffe02f', reducedMotion: false, cutscenes: true };
+  var seenPowerLogCount = 0, powerCardTimer = null;
+  var powerNames = { investida:'Investida', martirio:'Martírio', saltoDuplo:'Salto Duplo', mudancaCor:'Mudança de Cor', muralha:'Muralha', dominio:'Domínio', fugaReal:'Fuga Real' };
+  function showPowerCard(entry) {
+    var card = $('powerSplash'); if (!card || !entry) return;
+    if (powerCardTimer) clearTimeout(powerCardTimer);
+    card.innerHTML = '<b>⚡ PODER REVELADO</b><strong></strong><span></span>';
+    card.querySelector('strong').textContent = powerNames[entry.power] || 'Poder';
+    card.querySelector('span').textContent = 'Custo de energia · ' + (entry.detail || 'Habilidade ativada');
+    card.classList.remove('hidden');
+    powerCardTimer = setTimeout(function(){ card.classList.add('hidden'); }, 1050);
+  }
   try { cinema = Object.assign(cinema, JSON.parse(localStorage.getItem('chessCinemaSettings') || '{}')); } catch (e) {}
 
   function clearCinema() {
@@ -100,6 +111,9 @@
   // ================= SOM (WebAudio sintetizado) =================
   var muted = localStorage.getItem('chessMuted') === '1';
   var actx = null;
+  var sfxVolume = Math.max(0, Math.min(1, Number(localStorage.getItem('chessSfxVolume') || .7)));
+  var musicVolume = Math.max(0, Math.min(.4, Number(localStorage.getItem('chessMusicVolume') || .2)));
+  var musicTimer = null, musicStep = 0;
   function audio() {
     if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
     if (actx && actx.state === 'suspended') actx.resume();
@@ -112,11 +126,21 @@
     var o = a.createOscillator(), g = a.createGain();
     o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(gain || 0.18, t + 0.008);
+    g.gain.exponentialRampToValueAtTime((gain || 0.18) * sfxVolume, t + 0.008);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
     o.connect(g); g.connect(a.destination);
     o.start(t); o.stop(t + dur + 0.02);
   }
+  function musicTick() {
+    if (muted || document.hidden || musicVolume <= 0) return;
+    var a = audio(); if (!a) return;
+    var notes = [110, 0, 164.81, 0, 130.81, 0, 196, 0], freq = notes[musicStep++ % notes.length], t = a.currentTime;
+    if (!freq) return;
+    var o = a.createOscillator(), g = a.createGain(); o.type = 'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(.0001,t); g.gain.exponentialRampToValueAtTime(musicVolume * .12,t+.12); g.gain.exponentialRampToValueAtTime(.0001,t+.75);
+    o.connect(g); g.connect(a.destination); o.start(t); o.stop(t+.8);
+  }
+  function startMusic() { if (!musicTimer) musicTimer = setInterval(musicTick, 500); }
   var S = {
     move: function () { tone(330, 0.09, 'triangle', 0.16); },
     move2: function () { tone(262, 0.1, 'triangle', 0.14); },
@@ -197,6 +221,7 @@
     var changed = color !== myColor;
     myColor = color;
     document.body.dataset.mycolor = color; // sinal p/ depuração e testes
+    window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: state.turn, mode: mode } }));
     if (changed) { selected = null; targets = []; premove = null; }
     // Suas peças sempre embaixo (como no chess.com); espectador mantém a vista atual
     var newOrient = color === 'w' ? 'w' : color === 'b' ? 'b' : orientation;
@@ -248,7 +273,13 @@
     // Modo de jogo + dados do Xadrez 2
     mode = snap.mode === 'x2' ? 'x2' : 'classic';
     document.body.dataset.mode = mode;
+    document.body.dataset.turn = snap.turn;
     x2 = (mode === 'x2' && snap.x2) ? snap.x2 : null;
+    window.dispatchEvent(new CustomEvent('chess-camera-turn', { detail: { playerColor: myColor, turn: snap.turn, mode: mode } }));
+    var powerLog = x2 && x2.powerLog || [];
+    if (powerLog.length < seenPowerLogCount) seenPowerLogCount = 0;
+    if (powerLog.length > seenPowerLogCount && cinema.cutscenes) showPowerCard(powerLog[powerLog.length - 1]);
+    seenPowerLogCount = powerLog.length;
     var x2BoardChanged = priorX2Board !== JSON.stringify(x2 && [x2.walls || [], x2.martyrs || []]);
     if (modeClassicBtn && modeX2Btn) {
       modeClassicBtn.classList.toggle('active', mode === 'classic');
@@ -417,9 +448,12 @@
         var curCode = cur ? cur.dataset.code : null;
         if (code !== curCode) {
           if (cur) cur.remove();
+          var oldMark = sq.querySelector('.piece-id'); if (oldMark) oldMark.remove();
           if (code) {
             var pe = pieceImg(code, 'piece ' + p.color);
             sq.appendChild(pe);
+            var marks = { k: 'Rei', q: 'Dama', r: 'Torre', b: 'Bispo', n: 'Cavalo', p: 'Peão' };
+            var mark = document.createElement('span'); mark.className = 'piece-id'; mark.textContent = marks[p.type]; mark.setAttribute('aria-hidden', 'true'); sq.appendChild(mark);
             pieceEls[r][c] = pe;
           } else {
             pieceEls[r][c] = null;
@@ -482,18 +516,19 @@
     var captured = capAt && prevBoard[capAt[0]][capAt[1]];
     var reduced = isReducedMotion();
     var duration = reduced ? 180 : cinema.duration;
-    var sprite = pieceImg(mover ? mover.color + mover.type : pe.dataset.code, 'cinema-sprite');
+    var use3d = mode === 'x2' && document.body.classList.contains('x2-3d-active');
+    if (use3d) window.dispatchEvent(new CustomEvent('chess3d-move', { detail: { from: from, to: to, notation: notation, duration: duration } }));
+    var sprite = use3d ? null : pieceImg(mover ? mover.color + mover.type : pe.dataset.code, 'cinema-sprite');
     var startBox = squaresEl[from[0]][from[1]].getBoundingClientRect();
-    sprite.style.left = (startBox.left - boardRect.left) + 'px'; sprite.style.top = (startBox.top - boardRect.top) + 'px';
-    sprite.style.width = startBox.width + 'px'; sprite.style.height = startBox.height + 'px';
-    layer.appendChild(sprite);
-    if (pe) pe.style.visibility = 'hidden';
+    if (sprite) { sprite.style.left = (startBox.left - boardRect.left) + 'px'; sprite.style.top = (startBox.top - boardRect.top) + 'px'; sprite.style.width = startBox.width + 'px'; sprite.style.height = startBox.height + 'px'; layer.appendChild(sprite); }
+    if (pe && !use3d) pe.style.visibility = 'hidden';
     squaresEl[from[0]][from[1]].classList.add('cinema-origin'); squaresEl[to[0]][to[1]].classList.add('cinema-target');
     var isSpecial = Boolean(captured) || notation.indexOf('=') >= 0 || state.status === 'check' || state.status === 'checkmate';
     var moveMs = captured ? Math.round(duration * .4) : Math.min(duration, 260);
     var cleanupMs = isSpecial ? duration : Math.min(duration, moveMs + 40);
     requestAnimationFrame(function(){
       if(run !== cinemaRun)return;
+      if(!sprite)return;
       if(mover&&mover.type==='n'&&!reduced&&sprite.animate){
         var legX = Math.abs(dx) > Math.abs(dy) ? dx : 0;
         var legY = Math.abs(dx) > Math.abs(dy) ? 0 : dy;
@@ -523,17 +558,17 @@
       for(var i=0;i<n;i++){var dot=document.createElement('i');dot.className='cinema-particle';dot.style.left=(x-boardRect.left)+'px';dot.style.top=(y-boardRect.top)+'px';dot.style.setProperty('--angle',(i*137.5)+'deg');dot.style.setProperty('--particle-color',color);layer.appendChild(dot);}
     }
     function word(text, cls, x, y){var el=document.createElement('div');el.className='cinema-word '+cls;el.textContent=text;el.style.left=(x-boardRect.left)+'px';el.style.top=(y-boardRect.top)+'px';layer.appendChild(el);}
-    if(captured){var hit=squareCenter(capAt[0],capAt[1]);cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;burst(hit.x,hit.y,mover&&mover.type==='q'?'#bd65ff':cinema.color);word(mover&&mover.type==='q'?'SHWII!':mover&&mover.type==='n'?'KRAK!':'POW!','impact',hit.x,hit.y);var ghost=pieceImg(captured.color+captured.type,'cinema-captured');ghost.style.left=(hit.x-boardRect.left-startBox.width/2)+'px';ghost.style.top=(hit.y-boardRect.top-startBox.height/2)+'px';ghost.style.width=startBox.width+'px';ghost.style.height=startBox.height+'px';layer.appendChild(ghost);},reduced?0:Math.round(duration*.42)));}
+    if(captured){var hit=squareCenter(capAt[0],capAt[1]);cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;burst(hit.x,hit.y,mover&&mover.type==='q'?'#bd65ff':cinema.color);word(mover&&mover.type==='q'?'SHWII!':mover&&mover.type==='n'?'KRAK!':'POW!','impact',hit.x,hit.y);if(!use3d){var ghost=pieceImg(captured.color+captured.type,'cinema-captured');ghost.style.left=(hit.x-boardRect.left-startBox.width/2)+'px';ghost.style.top=(hit.y-boardRect.top-startBox.height/2)+'px';ghost.style.width=startBox.width+'px';ghost.style.height=startBox.height+'px';layer.appendChild(ghost);}},reduced?0:Math.round(duration*.42)));}
     if(notation.indexOf('=')>=0){var pc=squareCenter(to[0],to[1]);burst(pc.x,pc.y,cinema.color);word('PROMOÇÃO!','promotion',pc.x,pc.y);}
     if(state.status==='check'||state.status==='checkmate'){var king=ChessEngine.findKing(state.board,state.turn);if(king){var kp=squareCenter(king[0],king[1]);word(state.status==='checkmate'?'CHECKMATE!':'CHECK!','check',kp.x,kp.y);}}
-    cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;if(pe)pe.style.visibility='';layer.innerHTML='';squaresEl[from[0]][from[1]].classList.remove('cinema-origin');squaresEl[to[0]][to[1]].classList.remove('cinema-target');},cleanupMs));
+    cinemaTimers.push(setTimeout(function(){if(run!==cinemaRun)return;if(pe&&!use3d)pe.style.visibility='';layer.innerHTML='';squaresEl[from[0]][from[1]].classList.remove('cinema-origin');squaresEl[to[0]][to[1]].classList.remove('cinema-target');},cleanupMs));
     if (!serverCinematicActive) {
       maybePlayMoveCutscene({ mover: mover || (pe && pe.dataset.code ? { color: pe.dataset.code[0], type: pe.dataset.code[1] } : null), captured: captured, notation: notation, status: state.status, turn: state.turn });
     }
 
     // torre do roque
     var mv = notation;
-    if (mv.indexOf('O-O') >= 0) {
+    if (!use3d && mv.indexOf('O-O') >= 0) {
       var back = to[0];
       var rookTo = mv === 'O-O' || mv.indexOf('O-O-O') < 0 ? [back, 5] : [back, 3];
       var re = pieceEls[rookTo[0]][rookTo[1]];
@@ -550,7 +585,7 @@
       }
     }
     // pop na promoção
-    if (mv.indexOf('=') >= 0 && pe) { pe.classList.add('pop'); setTimeout(function () { pe.classList.remove('pop'); }, 300); }
+    if (!use3d && mv.indexOf('=') >= 0 && pe) { pe.classList.add('pop'); setTimeout(function () { pe.classList.remove('pop'); }, 300); }
   }
 
   // ================= INTERAÇÃO (clique + arrastar) =================
@@ -1369,8 +1404,16 @@
 
     $('soundBtn').addEventListener('click', function () {
       muted = !muted; localStorage.setItem('chessMuted', muted ? '1' : '0'); updateSoundBtn();
-      if (!muted) S.move();
+      if (!muted) { audio(); startMusic(); S.move(); }
     });
+    var mv = $('musicVolume'), sv = $('sfxVolume');
+    if (mv && sv) {
+      mv.value = Math.round(musicVolume * 100); sv.value = Math.round(sfxVolume * 100);
+      $('musicVolumeValue').textContent = mv.value + '%'; $('sfxVolumeValue').textContent = sv.value + '%';
+      mv.addEventListener('input', function(){ musicVolume = Number(mv.value)/100; localStorage.setItem('chessMusicVolume', musicVolume); $('musicVolumeValue').textContent=mv.value+'%'; audio(); startMusic(); });
+      sv.addEventListener('input', function(){ sfxVolume = Number(sv.value)/100; localStorage.setItem('chessSfxVolume', sfxVolume); $('sfxVolumeValue').textContent=sv.value+'%'; });
+      document.addEventListener('visibilitychange', function(){ if (!document.hidden && !muted && musicVolume) musicTick(); });
+    }
 
     // controle de tempo
     document.querySelectorAll('.tc-btn').forEach(function (b) {
